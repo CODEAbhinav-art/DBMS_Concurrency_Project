@@ -1,0 +1,134 @@
+=== sql/01_schema.sql ===
+CREATE EXTENSION
+CREATE TABLE
+CREATE INDEX
+CREATE TABLE
+CREATE INDEX
+CREATE INDEX
+CREATE TABLE
+CREATE INDEX
+CREATE INDEX
+CREATE INDEX
+CREATE INDEX
+CREATE INDEX
+CREATE TABLE
+CREATE INDEX
+CREATE TABLE
+CREATE INDEX
+CREATE TABLE
+CREATE INDEX
+CREATE INDEX
+CREATE INDEX
+CREATE TABLE
+CREATE INDEX
+CREATE INDEX
+CREATE INDEX
+CREATE INDEX
+CREATE INDEX
+CREATE TABLE
+CREATE INDEX
+CREATE INDEX
+CREATE TABLE
+CREATE INDEX
+CREATE TABLE
+CREATE INDEX
+CREATE INDEX
+CREATE INDEX
+CREATE INDEX
+
+=== sql/02_seed.sql ===
+BEGIN
+INSERT 0 5
+INSERT 0 2
+INSERT 0 6
+INSERT 0 240
+INSERT 0 240
+INSERT 0 1
+INSERT 0 5
+INSERT 0 4
+INSERT 0 1
+INSERT 0 2
+INSERT 0 1
+INSERT 0 1
+COMMIT
+
+=== sql/03_queries.sql ===
+ train_number | coach_code | seat_number | berth_classification | inventory_status | total_payable_inr 
+--------------+------------+-------------+----------------------+------------------+-------------------
+ 12951        | B2         | 1A          | WINDOW               | AVAILABLE        |           1300.00
+ 12951        | B2         | 1B          | AISLE                | AVAILABLE        |           1250.00
+ 12951        | B2         | 1C          | AISLE                | AVAILABLE        |           1250.00
+ 12951        | B2         | 1D          | WINDOW               | AVAILABLE        |           1300.00
+ 12951        | B2         | 1E          | SIDE_LOWER           | AVAILABLE        |           1300.00
+ 12951        | B2         | 1F          | SIDE_UPPER           | AVAILABLE        |           1250.00
+ 12951        | B2         | 2A          | WINDOW               | AVAILABLE        |           1300.00
+ 12951        | B2         | 2B          | AISLE                | AVAILABLE        |           1250.00
+ 12951        | B2         | 2C          | AISLE                | AVAILABLE        |           1250.00
+ 12951        | B2         | 2D          | WINDOW               | AVAILABLE        |           1300.00
+ 12951        | B2         | 2F          | SIDE_UPPER           | AVAILABLE        |           1250.00
+ 12951        | B2         | 3C          | AISLE                | AVAILABLE        |           1250.00
+(12 rows)
+
+ reservation_reference | passenger_name |          email           | train_number |    route     | coach_code | seat_number | berth_classification | reservation_status | total_amount 
+-----------------------+----------------+--------------------------+--------------+--------------+------------+-------------+----------------------+--------------------+--------------
+ SL-2026-10000001      | Arjun Mehta    | arjun@example.com        | 12951        | NDLS -> MMCT | B2         | 3A          | WINDOW               | CONFIRMED          |      1300.00
+ SL-2026-12951-3B      | Priya Sharma   | priya.sharma@example.com | 12951        | NDLS -> MMCT | B2         | 3B          | AISLE                | CONFIRMED          |      1250.00
+ SL-2026-12951-7D      | Priya Sharma   | priya.sharma@example.com | 12951        | NDLS -> MMCT | B2         | 7D          | WINDOW               | CONFIRMED          |      1300.00
+ SL-2026-12953-3A      | Priya Sharma   | priya.sharma@example.com | 12953        | NZM -> MMCT  | B2         | 3A          | WINDOW               | CONFIRMED          |      1250.00
+ SL-2026-12953-3B      | Priya Sharma   | priya.sharma@example.com | 12953        | NZM -> MMCT  | B2         | 3B          | AISLE                | CONFIRMED          |      1200.00
+ SL-2026-12953-7D      | Priya Sharma   | priya.sharma@example.com | 12953        | NZM -> MMCT  | B2         | 7D          | WINDOW               | CONFIRMED          |      1250.00
+(6 rows)
+
+ train_number | coach_code | travel_class | total_seats | available_seats | held_seats | booked_seats | disabled_seats | confirmed_revenue_inr 
+--------------+------------+--------------+-------------+-----------------+------------+--------------+----------------+-----------------------
+ 12951        | A1         | 1A           |          24 |              24 |          0 |            0 |              0 |                  0.00
+ 12951        | B1         | 2A           |          48 |              48 |          0 |            0 |              0 |                  0.00
+ 12951        | B2         | 2A           |          48 |              42 |          2 |            3 |              1 |               3850.00
+ 12953        | A1         | 1A           |          24 |              24 |          0 |            0 |              0 |                  0.00
+ 12953        | B1         | 2A           |          48 |              48 |          0 |            0 |              0 |                  0.00
+ 12953        | B2         | 2A           |          48 |              42 |          2 |            3 |              1 |               3700.00
+(6 rows)
+
+  full_name   |          email           | reservation_reference |  status   | total_amount 
+--------------+--------------------------+-----------------------+-----------+--------------
+ Arjun Mehta  | arjun@example.com        | SL-2026-10000001      | CONFIRMED |      1300.00
+ Priya Sharma | priya.sharma@example.com | SL-2026-12951-7D      | CONFIRMED |      1300.00
+ Rohan Verma  | rohan.verma@example.com  | SL-HOLD-12951-2E      | HELD      |      1300.00
+ Arjun Mehta  | arjun@example.com        | SL-2026-10000002      | CANCELLED |      1300.00
+(4 rows)
+
+ reservation_reference | train_number | seat_label | reservation_status | total_amount | payment_attempt_count | latest_payment_status 
+-----------------------+--------------+------------+--------------------+--------------+-----------------------+-----------------------
+ SL-2026-10000001      | 12951        | B2-3A      | CONFIRMED          |      1300.00 |                     2 | SUCCEEDED
+ SL-2026-10000002      | 12951        | B2-1E      | CANCELLED          |      1300.00 |                     0 | 
+(2 rows)
+
+ trip_id | seat_id | active_reservations 
+---------+---------+---------------------
+(0 rows)
+
+ trip_id | seat_id | inventory_status | reservation_reference | reservation_status 
+---------+---------+------------------+-----------------------+--------------------
+(0 rows)
+
+ reservation_reference | train_number | seat_number |    hold_expiration_timestamp     |   overdue_by    
+-----------------------+--------------+-------------+----------------------------------+-----------------
+ SL-HOLD-12951-4F      | 12951        | 4F          | 2026-12-08 18:55:44.596894+05:30 | 00:05:00.444814
+ SL-HOLD-12953-4F      | 12953        | 4F          | 2026-12-08 18:55:44.596894+05:30 | 00:05:00.444814
+(2 rows)
+
+BEGIN
+ reservation_reference | released_inventory_status 
+-----------------------+---------------------------
+ SL-HOLD-12951-4F      | AVAILABLE
+ SL-HOLD-12953-4F      | AVAILABLE
+(2 rows)
+
+UPDATE 2
+COMMIT
+                  id                  |      event_type       |   aggregate_id   | processing_status 
+--------------------------------------+-----------------------+------------------+-------------------
+ 01b12d0b-9aea-4fa4-938c-eaa5dde165c6 | RESERVATION_CONFIRMED | SL-2026-10000001 | PUBLISHED
+(1 row)
+
+DELETE 1

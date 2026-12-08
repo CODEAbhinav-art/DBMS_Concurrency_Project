@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="860" height="420" viewBox="0 0 860 420">
+<rect width="100%" height="100%" fill="#FFFFFF"/>
+<text x="75" y="30" font-family="Inter, Arial, sans-serif" font-size="16" font-weight="700" fill="#172B4D">SeatLock p95 Tail Latency (Lower is Better)</text>
+<text x="18" y="200.0" transform="rotate(-90 18 200.0)" font-family="Inter, Arial, sans-serif" font-size="12" fill="#64748B" text-anchor="middle">Mean p95 Latency (ms)</text>
+<line x1="75" y1="335.0" x2="830" y2="335.0" stroke="#E2E8F0" stroke-width="1"/>
+<text x="67" y="339.0" font-family="monospace" font-size="11" fill="#64748B" text-anchor="end">0.0</text>
+<line x1="75" y1="267.5" x2="830" y2="267.5" stroke="#E2E8F0" stroke-width="1"/>
+<text x="67" y="271.5" font-family="monospace" font-size="11" fill="#64748B" text-anchor="end">475.3</text>
+<line x1="75" y1="200.0" x2="830" y2="200.0" stroke="#E2E8F0" stroke-width="1"/>
+<text x="67" y="204.0" font-family="monospace" font-size="11" fill="#64748B" text-anchor="end">950.6</text>
+<line x1="75" y1="132.5" x2="830" y2="132.5" stroke="#E2E8F0" stroke-width="1"/>
+<text x="67" y="136.5" font-family="monospace" font-size="11" fill="#64748B" text-anchor="end">1425.9</text>
+<line x1="75" y1="65.0" x2="830" y2="65.0" stroke="#E2E8F0" stroke-width="1"/>
+<text x="67" y="69.0" font-family="monospace" font-size="11" fill="#64748B" text-anchor="end">1901.2</text>
+<text x="169.4" y="374" font-family="Inter, Arial, sans-serif" font-size="11" fill="#172B4D" text-anchor="middle">Low Contention (120 seats)</text>
+<rect x="105.2" y="275.5" width="39.8" height="59.5" rx="3" fill="#356AE6"/>
+<text x="125.1" y="270.5" font-family="monospace" font-size="10" fill="#172B4D" text-anchor="middle">418.6</text>
+<rect x="148.0" y="300.8" width="39.8" height="34.2" rx="3" fill="#0D9488"/>
+<text x="167.9" y="295.8" font-family="monospace" font-size="10" fill="#172B4D" text-anchor="middle">240.8</text>
+<rect x="190.8" y="100.2" width="39.8" height="234.8" rx="3" fill="#D97706"/>
+<text x="210.7" y="95.2" font-family="monospace" font-size="10" fill="#172B4D" text-anchor="middle">1653.2</text>
+<text x="358.1" y="374" font-family="Inter, Arial, sans-serif" font-size="11" fill="#172B4D" text-anchor="middle">Moderate (5 seats)</text>
+<rect x="293.9" y="311.0" width="39.8" height="24.0" rx="3" fill="#356AE6"/>
+<text x="313.8" y="306.0" font-family="monospace" font-size="10" fill="#172B4D" text-anchor="middle">168.8</text>
+<rect x="336.7" y="314.5" width="39.8" height="20.5" rx="3" fill="#0D9488"/>
+<text x="356.6" y="309.5" font-family="monospace" font-size="10" fill="#172B4D" text-anchor="middle">144.0</text>
+<rect x="379.5" y="218.2" width="39.8" height="116.8" rx="3" fill="#D97706"/>
+<text x="399.4" y="213.2" font-family="monospace" font-size="10" fill="#172B4D" text-anchor="middle">822.4</text>
+<text x="546.9" y="374" font-family="Inter, Arial, sans-serif" font-size="11" fill="#172B4D" text-anchor="middle">Extreme Hot-Seat (1 seat)</text>
+<rect x="482.7" y="208.4" width="39.8" height="126.6" rx="3" fill="#356AE6"/>
+<text x="502.6" y="203.4" font-family="monospace" font-size="10" fill="#172B4D" text-anchor="middle">891.4</text>
+<rect x="525.5" y="211.8" width="39.8" height="123.2" rx="3" fill="#0D9488"/>
+<text x="545.4" y="206.8" font-family="monospace" font-size="10" fill="#172B4D" text-anchor="middle">867.2</text>
+<rect x="568.3" y="149.3" width="39.8" height="185.7" rx="3" fill="#D97706"/>
+<text x="588.2" y="144.3" font-family="monospace" font-size="10" fill="#172B4D" text-anchor="middle">1307.8</text>
+<text x="735.6" y="374" font-family="Inter, Arial, sans-serif" font-size="11" fill="#172B4D" text-anchor="middle">Idempotent Retries</text>
+<rect x="671.5" y="309.3" width="39.8" height="25.7" rx="3" fill="#356AE6"/>
+<text x="691.3" y="304.3" font-family="monospace" font-size="10" fill="#172B4D" text-anchor="middle">180.9</text>
+<rect x="714.2" y="318.1" width="39.8" height="16.9" rx="3" fill="#0D9488"/>
+<text x="734.1" y="313.1" font-family="monospace" font-size="10" fill="#172B4D" text-anchor="middle">118.8</text>
+<rect x="757.0" y="246.5" width="39.8" height="88.5" rx="3" fill="#D97706"/>
+<text x="776.9" y="241.5" font-family="monospace" font-size="10" fill="#172B4D" text-anchor="middle">623.1</text>
+<rect x="75" y="392" width="12" height="12" rx="2" fill="#356AE6"/>
+<text x="93" y="402" font-family="Inter, Arial, sans-serif" font-size="11" fill="#172B4D">SELECT FOR UPDATE</text>
+<rect x="270" y="392" width="12" height="12" rx="2" fill="#0D9488"/>
+<text x="288" y="402" font-family="Inter, Arial, sans-serif" font-size="11" fill="#172B4D">Conditional UPDATE</text>
+<rect x="465" y="392" width="12" height="12" rx="2" fill="#D97706"/>
+<text x="483" y="402" font-family="Inter, Arial, sans-serif" font-size="11" fill="#172B4D">SERIALIZABLE + Retry</text>
+</svg>

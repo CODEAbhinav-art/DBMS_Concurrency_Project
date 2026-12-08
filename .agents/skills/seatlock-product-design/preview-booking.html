@@ -1,0 +1,1092 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>SeatLock — Customer Booking (Design Preview)</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+/* ─── Design Tokens ────────────────────────────────────────────────────── */
+:root {
+  --color-bg-base:          #F8FAFC;
+  --color-bg-surface:       #FFFFFF;
+  --color-bg-subtle:        #F1F5F9;
+  --color-bg-muted:         #E2E8F0;
+  --color-text-primary:     #172B4D;
+  --color-text-secondary:   #64748B;
+  --color-text-disabled:    #94A3B8;
+  --color-text-inverse:     #FFFFFF;
+  --color-border-default:   #E2E8F0;
+  --color-border-strong:    #CBD5E1;
+  --color-accent-primary:        #356AE6;
+  --color-accent-primary-hover:  #2558CF;
+  --color-accent-primary-subtle: #EEF3FD;
+  --color-accent-secondary:      #0D9488;
+  --color-status-available-bg:     #D1FAE5;
+  --color-status-available-border: #6EE7B7;
+  --color-status-available-text:   #065F46;
+  --color-status-available-fg:     #059669;
+  --color-status-held-bg:          #FEF3C7;
+  --color-status-held-border:      #FCD34D;
+  --color-status-held-text:        #92400E;
+  --color-status-held-fg:          #D97706;
+  --color-status-confirmed-bg:     #ECFDF5;
+  --color-status-confirmed-border: #6EE7B7;
+  --color-status-confirmed-text:   #047857;
+  --color-status-confirmed-fg:     #059669;
+  --color-status-expired-bg:       #FEF2F2;
+  --color-status-expired-border:   #FCA5A5;
+  --color-status-expired-text:     #991B1B;
+  --font-sans: 'Inter', system-ui, sans-serif;
+  --font-mono: 'IBM Plex Mono', 'Fira Code', monospace;
+  --text-xs:   0.75rem;
+  --text-sm:   0.875rem;
+  --text-base: 1rem;
+  --text-lg:   1.125rem;
+  --text-xl:   1.25rem;
+  --text-2xl:  1.5rem;
+  --text-3xl:  1.875rem;
+  --weight-regular:  400;
+  --weight-medium:   500;
+  --weight-semibold: 600;
+  --weight-bold:     700;
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-5: 1.25rem;
+  --space-6: 1.5rem;
+  --space-8: 2rem;
+  --space-10: 2.5rem;
+  --radius-sm: 2px;
+  --radius-md: 4px;
+  --radius-lg: 6px;
+  --radius-xl: 8px;
+  --radius-full: 9999px;
+  --shadow-xs: 0 1px 2px rgba(0,0,0,0.05);
+  --shadow-sm: 0 1px 3px rgba(0,0,0,0.08), 0 1px 2px rgba(0,0,0,0.04);
+  --shadow-md: 0 4px 8px rgba(0,0,0,0.08), 0 2px 4px rgba(0,0,0,0.04);
+  --shadow-focus: 0 0 0 3px rgba(53,106,230,0.35);
+  --seat-size: 34px;
+  --seat-gap: 5px;
+}
+
+/* ─── Reset ─────────────────────────────────────────────────────────────── */
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+body {
+  font-family: var(--font-sans);
+  font-size: var(--text-base);
+  color: var(--color-text-primary);
+  background: var(--color-bg-base);
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* ─── Demo Banner ───────────────────────────────────────────────────────── */
+.demo-banner {
+  background: var(--color-status-held-bg);
+  border-bottom: 1px solid var(--color-status-held-border);
+  color: var(--color-status-held-text);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  text-align: center;
+  padding: var(--space-2) var(--space-4);
+  letter-spacing: 0.01em;
+}
+
+/* ─── Top Nav ───────────────────────────────────────────────────────────── */
+.topnav {
+  height: 56px;
+  background: var(--color-bg-surface);
+  border-bottom: 1px solid var(--color-border-default);
+  box-shadow: var(--shadow-xs);
+  display: flex;
+  align-items: center;
+  padding: 0 var(--space-8);
+  position: sticky;
+  top: 0;
+  z-index: 300;
+}
+.topnav-brand {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  text-decoration: none;
+  color: var(--color-text-primary);
+  font-weight: var(--weight-bold);
+  font-size: var(--text-lg);
+  letter-spacing: -0.01em;
+}
+.brand-lock {
+  width: 28px; height: 28px;
+  background: var(--color-accent-primary);
+  border-radius: var(--radius-lg);
+  display: flex; align-items: center; justify-content: center;
+  color: #fff;
+  font-size: 14px;
+}
+.topnav-nav {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  margin-left: var(--space-10);
+  list-style: none;
+}
+.topnav-nav a {
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  color: var(--color-text-secondary);
+  text-decoration: none;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-lg);
+  transition: background 150ms, color 150ms;
+}
+.topnav-nav a:hover { background: var(--color-bg-subtle); color: var(--color-text-primary); }
+.topnav-nav a.active { background: var(--color-accent-primary-subtle); color: var(--color-accent-primary); }
+.topnav-actions { margin-left: auto; display: flex; align-items: center; gap: var(--space-3); }
+.user-chip {
+  display: flex; align-items: center; gap: var(--space-2);
+  font-size: var(--text-sm); font-weight: var(--weight-medium);
+  color: var(--color-text-secondary);
+  padding: var(--space-1) var(--space-3) var(--space-1) var(--space-2);
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-full);
+  background: var(--color-bg-surface);
+}
+.user-avatar {
+  width: 24px; height: 24px; border-radius: var(--radius-full);
+  background: var(--color-accent-primary-subtle);
+  color: var(--color-accent-primary);
+  font-size: 11px; font-weight: var(--weight-semibold);
+  display: flex; align-items: center; justify-content: center;
+}
+
+/* ─── Page Layout ───────────────────────────────────────────────────────── */
+.page {
+  max-width: 1200px;
+  margin: 0 auto;
+  padding: var(--space-8) var(--space-6);
+}
+.page-header {
+  margin-bottom: var(--space-8);
+}
+.page-header h1 {
+  font-size: var(--text-2xl);
+  font-weight: var(--weight-semibold);
+  letter-spacing: -0.015em;
+  color: var(--color-text-primary);
+  margin-bottom: var(--space-1);
+}
+.page-header p {
+  font-size: var(--text-sm);
+  color: var(--color-text-secondary);
+}
+
+/* ─── Breadcrumb ────────────────────────────────────────────────────────── */
+.breadcrumb {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--text-sm);
+  color: var(--color-text-secondary);
+  margin-bottom: var(--space-5);
+  list-style: none;
+}
+.breadcrumb a { color: var(--color-accent-primary); text-decoration: none; }
+.breadcrumb a:hover { text-decoration: underline; }
+.breadcrumb-sep { color: var(--color-text-disabled); font-size: 12px; }
+
+/* ─── Progress Steps ────────────────────────────────────────────────────── */
+.progress-steps {
+  display: flex;
+  align-items: center;
+  gap: 0;
+  margin-bottom: var(--space-8);
+}
+.step {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+}
+.step-num {
+  width: 24px; height: 24px;
+  border-radius: var(--radius-full);
+  display: flex; align-items: center; justify-content: center;
+  font-size: var(--text-xs);
+  font-weight: var(--weight-semibold);
+  flex-shrink: 0;
+}
+.step.done .step-num { background: var(--color-status-confirmed-fg); color: #fff; }
+.step.active .step-num { background: var(--color-accent-primary); color: #fff; }
+.step.pending .step-num { background: var(--color-bg-muted); color: var(--color-text-disabled); }
+.step.done .step-label { color: var(--color-text-secondary); }
+.step.active .step-label { color: var(--color-text-primary); font-weight: var(--weight-semibold); }
+.step.pending .step-label { color: var(--color-text-disabled); }
+.step-connector {
+  flex: 1;
+  height: 1px;
+  background: var(--color-border-default);
+  margin: 0 var(--space-3);
+  min-width: 32px;
+}
+.step-connector.done { background: var(--color-status-confirmed-fg); }
+
+/* ─── Trip Summary Card ─────────────────────────────────────────────────── */
+.trip-card {
+  background: var(--color-bg-surface);
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-xl);
+  padding: var(--space-5) var(--space-6);
+  margin-bottom: var(--space-6);
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  box-shadow: var(--shadow-sm);
+}
+.trip-route {
+  display: flex;
+  align-items: center;
+  gap: var(--space-5);
+  flex: 1;
+}
+.trip-city { text-align: center; }
+.trip-city-code {
+  font-size: var(--text-2xl);
+  font-weight: var(--weight-semibold);
+  letter-spacing: -0.02em;
+  color: var(--color-text-primary);
+}
+.trip-city-name {
+  font-size: var(--text-xs);
+  color: var(--color-text-secondary);
+  margin-top: 2px;
+}
+.trip-arrow {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  flex: 1;
+}
+.trip-line {
+  width: 100%;
+  height: 1px;
+  background: var(--color-border-strong);
+  position: relative;
+}
+.trip-line::after {
+  content: '→';
+  position: absolute;
+  right: -6px;
+  top: -10px;
+  font-size: 14px;
+  color: var(--color-text-secondary);
+}
+.trip-duration {
+  font-size: var(--text-xs);
+  color: var(--color-text-secondary);
+  font-family: var(--font-mono);
+  margin-top: 4px;
+}
+.trip-meta {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+.trip-meta-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  font-size: var(--text-sm);
+}
+.trip-meta-label { color: var(--color-text-secondary); min-width: 60px; }
+.trip-meta-value { color: var(--color-text-primary); font-weight: var(--weight-medium); }
+.trip-meta-value.mono { font-family: var(--font-mono); font-size: 0.8125rem; }
+.trip-class-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px var(--space-2);
+  background: var(--color-accent-primary-subtle);
+  color: var(--color-accent-primary);
+  border-radius: var(--radius-md);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+}
+
+/* ─── Main Content Grid ─────────────────────────────────────────────────── */
+.booking-grid {
+  display: grid;
+  grid-template-columns: 1fr 320px;
+  gap: var(--space-6);
+  align-items: start;
+}
+
+/* ─── Seat Selection Panel ──────────────────────────────────────────────── */
+.panel {
+  background: var(--color-bg-surface);
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-xl);
+  box-shadow: var(--shadow-sm);
+  overflow: hidden;
+}
+.panel-header {
+  padding: var(--space-5) var(--space-6);
+  border-bottom: 1px solid var(--color-border-default);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.panel-title {
+  font-size: var(--text-base);
+  font-weight: var(--weight-semibold);
+  color: var(--color-text-primary);
+}
+.panel-subtitle {
+  font-size: var(--text-xs);
+  color: var(--color-text-secondary);
+  margin-top: 2px;
+}
+.panel-body { padding: var(--space-6); }
+
+/* Legend */
+.seat-legend {
+  display: flex;
+  align-items: center;
+  gap: var(--space-5);
+  margin-bottom: var(--space-6);
+  flex-wrap: wrap;
+}
+.legend-item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--text-xs);
+  color: var(--color-text-secondary);
+}
+.legend-swatch {
+  width: 14px; height: 14px;
+  border-radius: var(--radius-sm);
+  border: 1.5px solid transparent;
+  flex-shrink: 0;
+}
+.swatch-available { background: var(--color-status-available-bg); border-color: var(--color-status-available-border); }
+.swatch-selected  { background: var(--color-accent-primary); border-color: var(--color-accent-primary-hover); }
+.swatch-held      { background: var(--color-status-held-bg); border-color: var(--color-status-held-border); }
+.swatch-occupied  { background: var(--color-bg-muted); border-color: var(--color-bg-muted); }
+
+/* Coach header */
+.coach-label {
+  font-size: var(--text-xs);
+  font-weight: var(--weight-semibold);
+  color: var(--color-text-secondary);
+  text-transform: none;
+  margin-bottom: var(--space-4);
+  padding-bottom: var(--space-3);
+  border-bottom: 1px solid var(--color-border-default);
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.coach-label-mono { font-family: var(--font-mono); color: var(--color-text-primary); font-size: var(--text-sm); }
+
+/* Seat grid */
+.seat-grid-wrap {
+  overflow-x: auto;
+}
+.seat-grid {
+  display: grid;
+  gap: var(--seat-gap);
+  width: fit-content;
+}
+/* Row-label column + 3 seats + aisle + 3 seats */
+.seat-row {
+  display: flex;
+  align-items: center;
+  gap: var(--seat-gap);
+}
+.row-label {
+  width: 20px;
+  font-size: var(--text-xs);
+  font-family: var(--font-mono);
+  color: var(--color-text-disabled);
+  text-align: center;
+  flex-shrink: 0;
+}
+.aisle-gap { width: 20px; flex-shrink: 0; }
+.col-headers {
+  display: flex;
+  align-items: center;
+  gap: var(--seat-gap);
+  margin-bottom: 4px;
+}
+.col-header {
+  width: var(--seat-size);
+  text-align: center;
+  font-size: var(--text-xs);
+  font-family: var(--font-mono);
+  color: var(--color-text-disabled);
+}
+
+/* Seat cell */
+.seat {
+  width: var(--seat-size);
+  height: var(--seat-size);
+  border-radius: var(--radius-md);
+  border: 1.5px solid transparent;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10px;
+  font-family: var(--font-mono);
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+  transition: transform 100ms, box-shadow 100ms, background 100ms;
+  position: relative;
+  user-select: none;
+  flex-shrink: 0;
+}
+.seat-available {
+  background: var(--color-status-available-bg);
+  border-color: var(--color-status-available-border);
+  color: var(--color-status-available-text);
+}
+.seat-available:hover {
+  transform: scale(1.1);
+  box-shadow: var(--shadow-sm);
+  border-color: var(--color-status-available-fg);
+  cursor: pointer;
+}
+.seat-selected {
+  background: var(--color-accent-primary);
+  border-color: var(--color-accent-primary-hover);
+  color: #fff;
+  box-shadow: var(--shadow-sm);
+}
+.seat-held {
+  background: var(--color-status-held-bg);
+  border-color: var(--color-status-held-border);
+  color: var(--color-status-held-text);
+  cursor: not-allowed;
+}
+.seat-occupied {
+  background: var(--color-bg-muted);
+  border-color: var(--color-bg-muted);
+  color: var(--color-text-disabled);
+  cursor: not-allowed;
+}
+
+/* ─── Booking Summary Panel ─────────────────────────────────────────────── */
+.summary-panel { position: sticky; top: calc(56px + var(--space-6)); }
+
+.summary-section {
+  padding: var(--space-5) var(--space-6);
+  border-bottom: 1px solid var(--color-border-default);
+}
+.summary-section:last-of-type { border-bottom: none; }
+
+.summary-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: var(--space-3);
+  margin-bottom: var(--space-3);
+}
+.summary-row:last-child { margin-bottom: 0; }
+.summary-label {
+  font-size: var(--text-sm);
+  color: var(--color-text-secondary);
+}
+.summary-value {
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  color: var(--color-text-primary);
+  text-align: right;
+}
+.summary-value.mono {
+  font-family: var(--font-mono);
+  font-size: 0.8125rem;
+}
+.summary-total-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--color-border-default);
+  margin-top: var(--space-4);
+}
+.summary-total-label {
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+  color: var(--color-text-primary);
+}
+.summary-total-value {
+  font-size: var(--text-xl);
+  font-weight: var(--weight-bold);
+  color: var(--color-text-primary);
+  letter-spacing: -0.01em;
+}
+
+/* Hold status banner */
+.hold-banner {
+  margin: var(--space-5) var(--space-6);
+  padding: var(--space-4);
+  background: var(--color-status-held-bg);
+  border: 1px solid var(--color-status-held-border);
+  border-radius: var(--radius-xl);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+.hold-banner-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+}
+.hold-label {
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  color: var(--color-status-held-text);
+}
+.hold-timer {
+  font-family: var(--font-mono);
+  font-size: var(--text-xl);
+  font-weight: var(--weight-semibold);
+  color: var(--color-status-held-text);
+  letter-spacing: -0.01em;
+}
+.hold-progress-track {
+  width: 100%;
+  height: 4px;
+  background: var(--color-status-held-border);
+  border-radius: var(--radius-full);
+  overflow: hidden;
+}
+.hold-progress-fill {
+  height: 100%;
+  background: var(--color-status-held-fg);
+  border-radius: var(--radius-full);
+  width: 72%;
+  transition: width 1s linear;
+}
+
+/* Seat selected indicator */
+.selected-seat-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  background: var(--color-accent-primary-subtle);
+  border: 1px solid rgba(53,106,230,0.25);
+  border-radius: var(--radius-lg);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  color: var(--color-accent-primary);
+  font-family: var(--font-mono);
+}
+
+/* CTA section */
+.cta-section {
+  padding: var(--space-5) var(--space-6);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+.btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  border-radius: var(--radius-lg);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  font-family: var(--font-sans);
+  cursor: pointer;
+  transition: background 100ms, border-color 100ms;
+  border: none;
+  outline: none;
+  text-decoration: none;
+}
+.btn-primary {
+  height: 40px;
+  background: var(--color-accent-primary);
+  color: #fff;
+  width: 100%;
+}
+.btn-primary:hover { background: var(--color-accent-primary-hover); }
+.btn-primary:focus { box-shadow: var(--shadow-focus); }
+.btn-secondary {
+  height: 36px;
+  background: var(--color-bg-surface);
+  color: var(--color-text-secondary);
+  border: 1px solid var(--color-border-default);
+  width: 100%;
+}
+.btn-secondary:hover { background: var(--color-bg-subtle); color: var(--color-text-primary); border-color: var(--color-border-strong); }
+
+/* Availability info */
+.availability-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: var(--text-xs);
+  color: var(--color-text-secondary);
+  margin-top: var(--space-1);
+}
+.avail-count { font-weight: var(--weight-medium); color: var(--color-status-available-text); }
+
+/* ─── Status Badge ──────────────────────────────────────────────────────── */
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 2px var(--space-2);
+  border-radius: var(--radius-md);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  border: 1px solid transparent;
+  line-height: 1.4;
+}
+.badge-available { background: var(--color-status-available-bg); color: var(--color-status-available-text); border-color: var(--color-status-available-border); }
+.badge-held      { background: var(--color-status-held-bg);      color: var(--color-status-held-text);      border-color: var(--color-status-held-border); }
+
+/* ─── Utilities ─────────────────────────────────────────────────────────── */
+.text-sm  { font-size: var(--text-sm); }
+.text-xs  { font-size: var(--text-xs); }
+.text-secondary { color: var(--color-text-secondary); }
+.mono { font-family: var(--font-mono); font-size: 0.8125rem; }
+.mt-4 { margin-top: var(--space-4); }
+.mt-6 { margin-top: var(--space-6); }
+
+/* ─── Info row below grid ───────────────────────────────────────────────── */
+.grid-info {
+  margin-top: var(--space-5);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--color-border-default);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+</style>
+</head>
+<body>
+
+<!-- Demo banner -->
+<div class="demo-banner">
+  Demo data — visual design preview only, not connected to backend
+</div>
+
+<!-- Top navigation -->
+<nav class="topnav">
+  <a class="topnav-brand" href="#">
+    <span class="brand-lock">🔒</span>
+    SeatLock
+  </a>
+  <ul class="topnav-nav">
+    <li><a href="#" class="active">Book a seat</a></li>
+    <li><a href="#">My reservations</a></li>
+    <li><a href="#">Operations</a></li>
+    <li><a href="#">Concurrency lab</a></li>
+  </ul>
+  <div class="topnav-actions">
+    <div class="user-chip">
+      <div class="user-avatar">AM</div>
+      Arjun Mehta
+    </div>
+  </div>
+</nav>
+
+<!-- Page content -->
+<div class="page">
+
+  <!-- Breadcrumb -->
+  <ul class="breadcrumb">
+    <li><a href="#">Trips</a></li>
+    <li><span class="breadcrumb-sep">›</span></li>
+    <li><a href="#">Delhi → Mumbai</a></li>
+    <li><span class="breadcrumb-sep">›</span></li>
+    <li>Select seat</li>
+  </ul>
+
+  <!-- Progress steps -->
+  <div class="progress-steps">
+    <div class="step done">
+      <div class="step-num">✓</div>
+      <span class="step-label">Search</span>
+    </div>
+    <div class="step-connector done"></div>
+    <div class="step active">
+      <div class="step-num">2</div>
+      <span class="step-label">Select seat</span>
+    </div>
+    <div class="step-connector"></div>
+    <div class="step pending">
+      <div class="step-num">3</div>
+      <span class="step-label">Review &amp; pay</span>
+    </div>
+    <div class="step-connector"></div>
+    <div class="step pending">
+      <div class="step-num">4</div>
+      <span class="step-label">Confirmation</span>
+    </div>
+  </div>
+
+  <!-- Trip summary -->
+  <div class="trip-card">
+    <div class="trip-route">
+      <div class="trip-city">
+        <div class="trip-city-code">DEL</div>
+        <div class="trip-city-name">New Delhi</div>
+        <div class="mono text-xs text-secondary" style="margin-top:4px;">06:45</div>
+      </div>
+      <div class="trip-arrow">
+        <div class="trip-line"></div>
+        <div class="trip-duration">19h 30m · 1 stop</div>
+      </div>
+      <div class="trip-city">
+        <div class="trip-city-code">BOM</div>
+        <div class="trip-city-name">Mumbai CST</div>
+        <div class="mono text-xs text-secondary" style="margin-top:4px;">02:15 +1</div>
+      </div>
+    </div>
+    <div class="trip-meta">
+      <div class="trip-meta-row">
+        <span class="trip-meta-label">Train</span>
+        <span class="trip-meta-value mono">12951 — Mumbai Rajdhani Express</span>
+      </div>
+      <div class="trip-meta-row">
+        <span class="trip-meta-label">Date</span>
+        <span class="trip-meta-value">Monday, 10 Nov 2026</span>
+      </div>
+      <div class="trip-meta-row">
+        <span class="trip-meta-label">Class</span>
+        <span class="trip-meta-value"><span class="trip-class-badge">2A — Second AC</span></span>
+      </div>
+    </div>
+  </div>
+
+  <!-- Main 2-column layout -->
+  <div class="booking-grid">
+
+    <!-- Left: Seat selection panel -->
+    <div class="panel">
+      <div class="panel-header">
+        <div>
+          <div class="panel-title">Coach layout</div>
+          <div class="panel-subtitle">Select your preferred seat</div>
+        </div>
+        <div style="display:flex;align-items:center;gap:var(--space-3);">
+          <span class="badge badge-available">
+            <svg width="6" height="6" viewBox="0 0 6 6"><circle cx="3" cy="3" r="3" fill="#059669"/></svg>
+            37 available
+          </span>
+          <div class="text-xs text-secondary mono">Coach B2</div>
+        </div>
+      </div>
+      <div class="panel-body">
+
+        <!-- Legend -->
+        <div class="seat-legend">
+          <div class="legend-item"><div class="legend-swatch swatch-available"></div> Available</div>
+          <div class="legend-item"><div class="legend-swatch swatch-selected"></div> Your selection</div>
+          <div class="legend-item"><div class="legend-swatch swatch-held"></div> On hold</div>
+          <div class="legend-item"><div class="legend-swatch swatch-occupied"></div> Occupied</div>
+        </div>
+
+        <!-- Coach label -->
+        <div class="coach-label">
+          <span>Coach</span>
+          <span class="coach-label-mono">B2</span>
+          <span style="margin-left:auto;font-weight:400;" class="text-xs text-secondary">Rows 1–8 shown &nbsp;·&nbsp; Berth layout: 2+2+side</span>
+        </div>
+
+        <!-- Seat grid -->
+        <div class="seat-grid-wrap">
+          <!-- Column headers -->
+          <div class="col-headers">
+            <div style="width:20px;"></div>
+            <div class="col-header">A</div>
+            <div class="col-header">B</div>
+            <div style="width:20px;"></div>
+            <div class="col-header">C</div>
+            <div class="col-header">D</div>
+            <div style="width:20px;"></div>
+            <div class="col-header">E</div>
+          </div>
+
+          <div class="seat-grid">
+
+            <!-- Row 1 -->
+            <div class="seat-row">
+              <div class="row-label">1</div>
+              <div class="seat seat-occupied" title="1A — Occupied">1A</div>
+              <div class="seat seat-available" title="1B — Available" onclick="selectSeat(this,'1B')">1B</div>
+              <div class="aisle-gap"></div>
+              <div class="seat seat-available" title="1C — Available" onclick="selectSeat(this,'1C')">1C</div>
+              <div class="seat seat-occupied" title="1D — Occupied">1D</div>
+              <div class="aisle-gap"></div>
+              <div class="seat seat-available" title="1E — Available" onclick="selectSeat(this,'1E')">1E</div>
+            </div>
+
+            <!-- Row 2 -->
+            <div class="seat-row">
+              <div class="row-label">2</div>
+              <div class="seat seat-available" title="2A — Available" onclick="selectSeat(this,'2A')">2A</div>
+              <div class="seat seat-available" title="2B — Available" onclick="selectSeat(this,'2B')">2B</div>
+              <div class="aisle-gap"></div>
+              <div class="seat seat-held" title="2C — On hold">2C</div>
+              <div class="seat seat-available" title="2D — Available" onclick="selectSeat(this,'2D')">2D</div>
+              <div class="aisle-gap"></div>
+              <div class="seat seat-available" title="2E — Available" onclick="selectSeat(this,'2E')">2E</div>
+            </div>
+
+            <!-- Row 3 -->
+            <div class="seat-row">
+              <div class="row-label">3</div>
+              <div class="seat seat-occupied" title="3A — Occupied">3A</div>
+              <div class="seat seat-occupied" title="3B — Occupied">3B</div>
+              <div class="aisle-gap"></div>
+              <div class="seat seat-available" title="3C — Available" onclick="selectSeat(this,'3C')">3C</div>
+              <div class="seat seat-available" title="3D — Available" onclick="selectSeat(this,'3D')">3D</div>
+              <div class="aisle-gap"></div>
+              <div class="seat seat-held" title="3E — On hold">3E</div>
+            </div>
+
+            <!-- Row 4 -->
+            <div class="seat-row">
+              <div class="row-label">4</div>
+              <div class="seat seat-available" title="4A — Available" onclick="selectSeat(this,'4A')">4A</div>
+              <div class="seat seat-held" title="4B — On hold">4B</div>
+              <div class="aisle-gap"></div>
+              <div class="seat seat-occupied" title="4C — Occupied">4C</div>
+              <div class="seat seat-available" title="4D — Available" onclick="selectSeat(this,'4D')">4D</div>
+              <div class="aisle-gap"></div>
+              <div class="seat seat-available" title="4E — Available" onclick="selectSeat(this,'4E')">4E</div>
+            </div>
+
+            <!-- Row 5 -->
+            <div class="seat-row">
+              <div class="row-label">5</div>
+              <div class="seat seat-available" title="5A — Available" onclick="selectSeat(this,'5A')">5A</div>
+              <div class="seat seat-available" title="5B — Available" onclick="selectSeat(this,'5B')">5B</div>
+              <div class="aisle-gap"></div>
+              <div class="seat seat-available" title="5C — Available" onclick="selectSeat(this,'5C')">5C</div>
+              <div class="seat seat-occupied" title="5D — Occupied">5D</div>
+              <div class="aisle-gap"></div>
+              <div class="seat seat-available seat-selected" id="seat-14C" title="14C — Selected">14C</div>
+            </div>
+
+            <!-- Row 6 -->
+            <div class="seat-row">
+              <div class="row-label">6</div>
+              <div class="seat seat-occupied">6A</div>
+              <div class="seat seat-available" onclick="selectSeat(this,'6B')">6B</div>
+              <div class="aisle-gap"></div>
+              <div class="seat seat-available" onclick="selectSeat(this,'6C')">6C</div>
+              <div class="seat seat-available" onclick="selectSeat(this,'6D')">6D</div>
+              <div class="aisle-gap"></div>
+              <div class="seat seat-held">6E</div>
+            </div>
+
+            <!-- Row 7 -->
+            <div class="seat-row">
+              <div class="row-label">7</div>
+              <div class="seat seat-available" onclick="selectSeat(this,'7A')">7A</div>
+              <div class="seat seat-available" onclick="selectSeat(this,'7B')">7B</div>
+              <div class="aisle-gap"></div>
+              <div class="seat seat-occupied">7C</div>
+              <div class="seat seat-occupied">7D</div>
+              <div class="aisle-gap"></div>
+              <div class="seat seat-available" onclick="selectSeat(this,'7E')">7E</div>
+            </div>
+
+            <!-- Row 8 -->
+            <div class="seat-row">
+              <div class="row-label">8</div>
+              <div class="seat seat-available" onclick="selectSeat(this,'8A')">8A</div>
+              <div class="seat seat-held">8B</div>
+              <div class="aisle-gap"></div>
+              <div class="seat seat-available" onclick="selectSeat(this,'8C')">8C</div>
+              <div class="seat seat-available" onclick="selectSeat(this,'8D')">8D</div>
+              <div class="aisle-gap"></div>
+              <div class="seat seat-available" onclick="selectSeat(this,'8E')">8E</div>
+            </div>
+
+          </div>
+        </div>
+
+        <!-- Grid footer info -->
+        <div class="grid-info">
+          <div class="text-xs text-secondary">
+            Click an available seat to select it &nbsp;·&nbsp; Seats update in real time
+          </div>
+          <div class="text-xs text-secondary mono">
+            Trip ID: TRP-20261110-12951
+          </div>
+        </div>
+
+      </div>
+    </div>
+
+    <!-- Right: Booking summary panel -->
+    <div class="summary-panel">
+      <div class="panel">
+        <div class="panel-header">
+          <div class="panel-title">Booking summary</div>
+        </div>
+
+        <!-- Hold timer (shown when seat is held) -->
+        <div class="hold-banner" id="hold-banner">
+          <div class="hold-banner-top">
+            <div>
+              <div class="hold-label">Your seat is held</div>
+              <div class="hold-label" style="font-weight:400;margin-top:2px;">Complete booking to confirm</div>
+            </div>
+            <div class="hold-timer" id="countdown">08:42</div>
+          </div>
+          <div class="hold-progress-track">
+            <div class="hold-progress-fill" id="hold-progress"></div>
+          </div>
+        </div>
+
+        <!-- Summary rows -->
+        <div class="summary-section">
+          <div class="summary-row">
+            <span class="summary-label">Passenger</span>
+            <span class="summary-value">Arjun Mehta</span>
+          </div>
+          <div class="summary-row">
+            <span class="summary-label">Route</span>
+            <span class="summary-value">DEL → BOM</span>
+          </div>
+          <div class="summary-row">
+            <span class="summary-label">Date</span>
+            <span class="summary-value">10 Nov 2026</span>
+          </div>
+          <div class="summary-row">
+            <span class="summary-label">Train</span>
+            <span class="summary-value mono">12951</span>
+          </div>
+        </div>
+
+        <div class="summary-section">
+          <div class="summary-row">
+            <span class="summary-label">Coach</span>
+            <span class="summary-value mono">B2</span>
+          </div>
+          <div class="summary-row">
+            <span class="summary-label">Seat</span>
+            <span class="summary-value">
+              <span class="selected-seat-pill" id="selected-seat-pill">14C — Window</span>
+            </span>
+          </div>
+          <div class="summary-row">
+            <span class="summary-label">Class</span>
+            <span class="summary-value">2A — Second AC</span>
+          </div>
+        </div>
+
+        <div class="summary-section">
+          <div class="summary-row">
+            <span class="summary-label">Base fare</span>
+            <span class="summary-value">₹ 1,100</span>
+          </div>
+          <div class="summary-row">
+            <span class="summary-label">Reservation fee</span>
+            <span class="summary-value">₹ 50</span>
+          </div>
+          <div class="summary-row">
+            <span class="summary-label">Service charge</span>
+            <span class="summary-value">₹ 100</span>
+          </div>
+          <div class="summary-total-row">
+            <span class="summary-total-label">Total</span>
+            <span class="summary-total-value">₹ 1,250</span>
+          </div>
+        </div>
+
+        <div class="cta-section">
+          <button class="btn btn-primary">Reserve seat 14C →</button>
+          <button class="btn btn-secondary">Change seat</button>
+          <div class="availability-row">
+            <span class="text-secondary">Coach B2 availability</span>
+            <span class="avail-count">37 of 72 open</span>
+          </div>
+        </div>
+
+      </div>
+    </div>
+
+  </div>
+</div>
+
+<script>
+// Demo interaction: seat selection
+let selectedSeatEl = document.getElementById('seat-14C');
+let selectedSeatCode = '14C';
+const seatPill = document.getElementById('selected-seat-pill');
+const ctaBtn = document.querySelector('.btn-primary');
+
+function selectSeat(el, code) {
+  if (el.classList.contains('seat-held') || el.classList.contains('seat-occupied')) return;
+  if (selectedSeatEl && selectedSeatEl !== el) {
+    selectedSeatEl.classList.remove('seat-selected');
+    selectedSeatEl.classList.add('seat-available');
+  }
+  if (selectedSeatEl === el) {
+    el.classList.remove('seat-selected');
+    el.classList.add('seat-available');
+    selectedSeatEl = null;
+    selectedSeatCode = null;
+    seatPill.textContent = 'None selected';
+    ctaBtn.textContent = 'Select a seat to continue';
+    ctaBtn.disabled = true;
+    ctaBtn.style.opacity = '0.6';
+    return;
+  }
+  el.classList.remove('seat-available');
+  el.classList.add('seat-selected');
+  selectedSeatEl = el;
+  selectedSeatCode = code;
+  const berth = code.endsWith('A') || code.endsWith('E') ? 'Window' :
+                code.endsWith('B') || code.endsWith('D') ? 'Middle' : 'Aisle';
+  seatPill.textContent = `${code} — ${berth}`;
+  ctaBtn.textContent = `Reserve seat ${code} →`;
+  ctaBtn.disabled = false;
+  ctaBtn.style.opacity = '1';
+}
+
+// Demo countdown timer
+let totalSeconds = 522; // 8:42
+const countdownEl = document.getElementById('countdown');
+const progressEl = document.getElementById('hold-progress');
+const totalHold = 600; // 10 min hold
+
+function formatTime(s) {
+  const m = Math.floor(s / 60).toString().padStart(2, '0');
+  const sec = (s % 60).toString().padStart(2, '0');
+  return `${m}:${sec}`;
+}
+
+function tick() {
+  if (totalSeconds <= 0) {
+    countdownEl.textContent = '00:00';
+    progressEl.style.width = '0%';
+    progressEl.style.background = 'var(--color-status-expired-fg)';
+    return;
+  }
+  totalSeconds--;
+  countdownEl.textContent = formatTime(totalSeconds);
+  const pct = (totalSeconds / totalHold) * 100;
+  progressEl.style.width = pct + '%';
+  if (pct > 60) progressEl.style.background = 'var(--color-status-available-fg)';
+  else if (pct > 30) progressEl.style.background = 'var(--color-status-held-fg)';
+  else progressEl.style.background = 'var(--color-status-expired-fg)';
+}
+setInterval(tick, 1000);
+</script>
+</body>
+</html>
