@@ -77,7 +77,7 @@ def test_unauthenticated_protected_routes_return_401(client: TestClient):
     assert client.get("/api/v1/reservations").status_code == 401
     assert client.post("/api/v1/reservations", json={"tripId": "x", "seatId": "y"}).status_code == 401
     assert client.get("/api/v1/operations/overview").status_code == 401
-    assert client.post("/api/v1/concurrency/simulate", json={"mode": "hot_seat"}).status_code == 401
+    assert client.get("/api/v1/admin/dashboard").status_code == 401
 
 
 def test_cross_user_reservation_isolation(

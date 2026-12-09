@@ -40,6 +40,9 @@ class InvariantReportSchema(BaseModel):
     confirmedInventoryMismatch: int
     orphanHeldOrBookedInventory: int
     overdueHoldsPendingExpiry: int
+    overlappingSegmentAllocations: int = 0
+    bookingAllocationStatusMismatch: int = 0
+    overdueBookingHoldsPendingExpiry: int = 0
     isHealthy: bool
 
 
@@ -80,12 +83,25 @@ class PaymentAttemptItemSchema(BaseModel):
 class OperationsOverviewResponse(BaseModel):
     inventorySummary: InventorySummarySchema
     reservationSummary: ReservationSummarySchema
+    bookingSummary: ReservationSummarySchema | None = None
+    activeSegmentAllocations: int = 0
     paymentSummary: PaymentSummarySchema
     outboxSummary: OutboxSummarySchema
     invariants: InvariantReportSchema
     holdQueue: List[HoldQueueItemSchema] = Field(default_factory=list)
     recentOutboxEvents: List[OutboxEventItemSchema] = Field(default_factory=list)
     recentPaymentAttempts: List[PaymentAttemptItemSchema] = Field(default_factory=list)
+
+
+class RunSeatMaintenanceRequest(BaseModel):
+    isEnabled: bool
+
+
+class RunSeatMaintenanceResponse(BaseModel):
+    runSeatId: str
+    seatNumber: str
+    isEnabled: bool
+    message: str
 
 
 class WorkerRunResponse(BaseModel):

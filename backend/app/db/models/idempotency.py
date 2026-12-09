@@ -7,6 +7,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.db.base import Base
 
 if TYPE_CHECKING:
+    from app.db.models.booking import Booking
     from app.db.models.user import User
     from app.db.models.reservation import Reservation
 
@@ -51,6 +52,12 @@ class IdempotencyRecord(Base):
         ForeignKey("reservations.id", ondelete="SET NULL"),
         nullable=True,
     )
+    booking_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("bookings.booking_id", ondelete="SET NULL"),
+        index=True,
+        nullable=True,
+    )
 
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
@@ -68,6 +75,9 @@ class IdempotencyRecord(Base):
     user: Mapped["User"] = relationship("User", back_populates="idempotency_records")
     reservation: Mapped["Reservation | None"] = relationship(
         "Reservation", back_populates="idempotency_records"
+    )
+    booking: Mapped["Booking | None"] = relationship(
+        "Booking", back_populates="idempotency_records"
     )
 
     __table_args__ = (

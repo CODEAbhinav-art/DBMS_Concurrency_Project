@@ -139,13 +139,13 @@ def build_report(data: dict) -> str:
 
 ## 2. Strategies Evaluated
 
-1. **`select_for_update`**: `READ COMMITTED` + pessimistic `SELECT ... FROM trip_seats FOR UPDATE`.
-2. **`conditional_update`**: `READ COMMITTED` + single atomic `UPDATE trip_seats SET status = 'HELD', ... WHERE status = 'AVAILABLE' RETURNING id`.
+1. **`select_for_update`**: `READ COMMITTED` + pessimistic `SELECT ... FROM run_seats FOR UPDATE` + half-open `[from, to)` overlap check on `seat_allocations`.
+2. **`conditional_update`**: `READ COMMITTED` + optimistic overlap check backed directly by PostgreSQL's `btree_gist` GiST exclusion constraint (`excl_seat_allocation_no_overlap`).
 3. **`serializable`**: `SERIALIZABLE` isolation + up to `{env['max_serializable_retries']}` bounded retries with exponential backoff and jitter on serialization failures (`SQLSTATE 40001`).
 
 ## 3. Summary Measurements (Mean Across {env['trials_per_case']} Trials)
 
-| Scenario | Strategy | Throughput (req/s) | p50 (ms) | p95 (ms) | p99 (ms) | Conflict Rate | Retry Rate | Error Rate | Dup Active | Inv Mismatch |
+| Scenario | Strategy | Throughput (req/s) | p50 (ms) | p95 (ms) | p99 (ms) | Conflict Rate | Retry Rate | Error Rate | Overlaps | Inv Mismatch |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
 {chr(10).join(table_rows)}
 
@@ -160,9 +160,9 @@ def build_report(data: dict) -> str:
 {chr(10).join(findings_lines)}
 
 ### Interpretation of Trade-Offs
-- **Correctness Gate:** Every single trial across all strategies and contention levels produced **0 duplicate active reservations** and **0 inventory inconsistencies** thanks to row locks / atomic updates backed by PostgreSQL partial unique index `uq_active_trip_seat`.
-- **Contention Behaviour:** Under `READ COMMITTED`, `select_for_update` and `conditional_update` serialize only conflicting rows without transaction aborts, keeping retry overhead at `0%`. Under `SERIALIZABLE`, concurrent access to shared predicate/row sets triggers PostgreSQL `40001` serialization failures, causing retries and higher tail latencies as contention rises.
-- **Idempotency Replay:** In `retry_workload` (40 requests sharing 10 keys), each strategy still created only the expected unique logical reservations (`<= 10`) without duplicate bookings.
+- **Correctness Gate:** Every single trial across all strategies and contention levels produced **0 overlapping segment allocations** and **0 booking/allocation mismatches**, enforced by row locks and PostgreSQL's GiST exclusion constraint `excl_seat_allocation_no_overlap`.
+- **Contention Behaviour:** Under `READ COMMITTED`, `select_for_update` serializes only conflicting `run_seat` rows, while `conditional_update` delegates concurrent overlap enforcement to the GiST exclusion index (`SQLSTATE 23P01`), keeping retry overhead at `0%`. Under `SERIALIZABLE`, concurrent access triggers PostgreSQL `40001` predicate serialization failures and retries as contention rises.
+- **Idempotency Replay:** In `retry_workload` (40 requests sharing 10 keys), each strategy created only the expected unique logical PNR bookings without duplicates.
 """
 
 

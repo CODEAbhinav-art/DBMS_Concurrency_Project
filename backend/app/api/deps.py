@@ -33,12 +33,26 @@ def get_current_user(
 def require_operator(
     current_user: User = Depends(get_current_user),
 ) -> User:
-    if current_user.role != "OPERATOR":
+    if current_user.role not in ("OPERATOR", "ADMIN"):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail={
                 "code": "OPERATOR_ROLE_REQUIRED",
-                "message": "Operator permissions are required for this action.",
+                "message": "Operator or Admin permissions are required for this action.",
+            },
+        )
+    return current_user
+
+
+def require_admin(
+    current_user: User = Depends(get_current_user),
+) -> User:
+    if current_user.role != "ADMIN":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={
+                "code": "ADMIN_ROLE_REQUIRED",
+                "message": "Admin permissions are required for this action.",
             },
         )
     return current_user

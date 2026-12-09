@@ -1,232 +1,114 @@
 import React, { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  cancelReservationHold,
-  confirmReservation,
-  fetchReservationById,
-  listReservations,
-} from '../../api/reservations';
+  cancelBooking,
+  confirmBookingHold,
+  fetchBookingByPnr,
+  fetchBookings,
+} from '../../api/railway';
 import { queryKeys } from '../../api/queryKeys';
-import { formatCurrency } from '../../lib/formatters';
-import { formatSeatPosition } from '../../lib/seatClassification';
 import { useAuth } from '../../context/AuthContext';
-import type { Reservation, ReservationStatus } from '../../types';
+import type { BookingDetail } from '../../types/railway';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { ErrorMessage } from '../../components/ui/ErrorMessage';
 import { Skeleton } from '../../components/ui/Skeleton';
+import { HoldCountdown } from './HoldCountdown';
+import { formatCurrency } from '../../lib/formatters';
 
-const STATUS_BADGE_MAP: Record<ReservationStatus, 'held' | 'confirmed' | 'expired' | 'cancelled'> = {
-  HELD: 'held',
-  CONFIRMED: 'confirmed',
-  EXPIRED: 'expired',
-  CANCELLED: 'cancelled',
-};
+function getBadgeVariant(status: string): 'held' | 'confirmed' | 'expired' | 'cancelled' {
+  switch (status) {
+    case 'HELD':
+      return 'held';
+    case 'CONFIRMED':
+      return 'confirmed';
+    case 'EXPIRED':
+      return 'expired';
+    default:
+      return 'cancelled';
+  }
+}
 
-export function ReservationsPage() {
-  const client = useQueryClient();
+export const ReservationsPage: React.FC = () => {
+  const queryClient = useQueryClient();
   const { user, openAuthModal } = useAuth();
-  const [statusFilter, setStatusFilter] = useState<'ALL' | ReservationStatus>('ALL');
-  const [scope, setScope] = useState<'MINE' | 'ALL'>('MINE');
-  const [lookupInput, setLookupInput] = useState('');
-  const [lookupResult, setLookupResult] = useState<Reservation | null>(null);
-  const [lookupError, setLookupError] = useState<string | null>(null);
-  const [actionMessage, setActionMessage] = useState<string | null>(null);
+  const isOperator = user?.role === 'OPERATOR' || user?.role === 'ADMIN';
 
-  const includeAll = scope === 'ALL' && user?.role === 'OPERATOR';
-  const query = useQuery({
-    queryKey: queryKeys.reservations.list(user ? (includeAll ? 'all' : user.id) : 'guest'),
-    queryFn: () => listReservations(includeAll),
+  const [statusFilter, setStatusFilter] = useState<string>('ALL');
+  const [scopeAll, setScopeAll] = useState<boolean>(false);
+  const [lookupPnr, setLookupPnr] = useState<string>('');
+  const [searchedBooking, setSearchedBooking] = useState<BookingDetail | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [actionSuccess, setActionSuccess] = useState<string | null>(null);
+
+  const {
+    data: bookings = [],
+    isLoading,
+    isError,
+    refetch,
+  } = useQuery({
+    queryKey: queryKeys.bookings.list(statusFilter, scopeAll && isOperator ? 'all' : 'self'),
+    queryFn: () =>
+      fetchBookings({
+        status: statusFilter,
+        scope: scopeAll && isOperator ? 'all' : undefined,
+      }),
     enabled: Boolean(user),
   });
 
-  const invalidateAll = () => {
-    client.invalidateQueries({ queryKey: ['my-reservations'] });
-    client.invalidateQueries({ queryKey: queryKeys.trips.all });
-    client.invalidateQueries({ queryKey: queryKeys.operations.overview });
-  };
-
-  const release = useMutation({
-    mutationFn: cancelReservationHold,
-    onSuccess: (res) => {
-      setActionMessage(res.message);
-      setLookupResult(null);
-      invalidateAll();
+  const lookupMutation = useMutation({
+    mutationFn: (pnr: string) => fetchBookingByPnr(pnr),
+    onSuccess: (bk) => {
+      setActionError(null);
+      setSearchedBooking(bk);
+    },
+    onError: (err: Error) => {
+      setSearchedBooking(null);
+      setActionError(err.message);
     },
   });
 
-  const confirm = useMutation({
-    mutationFn: ({ id, outcome }: { id: string; outcome: 'SUCCESS' | 'FAILURE' }) =>
-      confirmReservation(id, {
-        reservationId: id,
-        paymentMethod: 'SIMULATED_CARD',
-        paymentOutcome: outcome,
-      }),
-    onSuccess: (res) => {
-      setActionMessage(`Reservation ${res.reservationId} confirmed cleanly.`);
-      setLookupResult(null);
-      invalidateAll();
+  const confirmMutation = useMutation({
+    mutationFn: ({ pnr, outcome }: { pnr: string; outcome: 'SUCCESS' | 'FAILURE' }) =>
+      confirmBookingHold(pnr, { paymentMethod: 'UPI', simulatedOutcome: outcome }),
+    onSuccess: (bk) => {
+      setActionError(null);
+      setActionSuccess(`PNR ${bk.pnr} confirmed cleanly.`);
+      if (searchedBooking?.pnr === bk.pnr) setSearchedBooking(bk);
+      queryClient.invalidateQueries({ queryKey: queryKeys.bookings.all });
+      refetch();
     },
-    onError: () => {
-      invalidateAll();
+    onError: (err: Error) => {
+      setActionSuccess(null);
+      setActionError(err.message);
+      refetch();
     },
   });
 
-  const handleLookup = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setLookupError(null);
-    setLookupResult(null);
-    const trimmed = lookupInput.trim();
-    if (!trimmed) return;
-    try {
-      const found = await fetchReservationById(trimmed);
-      setLookupResult(found);
-    } catch (err) {
-      setLookupError(err instanceof Error ? err.message : `Reservation ${trimmed} not found`);
-    }
-  };
-
-  const reservations = (query.data || []).filter((r) =>
-    statusFilter === 'ALL' ? true : r.status === statusFilter
-  );
-
-  const activeError =
-    (release.isError && (release.error instanceof Error ? release.error.message : 'Could not release hold.')) ||
-    (confirm.isError && (confirm.error instanceof Error ? confirm.error.message : 'Could not confirm reservation.')) ||
-    null;
-
-  const renderCard = (r: Reservation) => (
-    <article
-      className="surface-card"
-      key={r.reservationId}
-      style={{
-        padding: 'var(--space-5)',
-        marginTop: 'var(--space-4)',
-        display: 'flex',
-        flexDirection: 'column',
-        gap: 'var(--space-3)',
-      }}
-    >
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 'var(--space-2)' }}>
-        <div>
-          <h2 style={{ fontSize: 'var(--text-lg)' }}>
-            {r.trip.name} <span className="font-mono" style={{ fontSize: 'var(--text-sm)', color: 'var(--color-text-secondary)' }}>({r.trip.tripNumber})</span>
-          </h2>
-          <div style={{ fontSize: 'var(--text-xs)', color: 'var(--color-text-secondary)', marginTop: '2px' }}>
-            {r.trip.origin.code} → {r.trip.destination.code} &nbsp;·&nbsp; {r.trip.departureDate} at {r.trip.departureTime}
-          </div>
-        </div>
-        <Badge variant={STATUS_BADGE_MAP[r.status]}>{r.status}</Badge>
-      </div>
-
-      <div
-        style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))',
-          gap: 'var(--space-3)',
-          padding: 'var(--space-3)',
-          backgroundColor: 'var(--color-bg-subtle)',
-          borderRadius: 'var(--radius-md)',
-          fontSize: 'var(--text-xs)',
-        }}
-      >
-        <div>
-          <div style={{ color: 'var(--color-text-secondary)' }}>Passenger</div>
-          <div style={{ fontWeight: 'var(--weight-medium)', color: 'var(--color-text-primary)' }}>
-            {r.passenger.fullName} (<span className="font-mono">{r.passenger.email}</span>)
-          </div>
-        </div>
-        <div>
-          <div style={{ color: 'var(--color-text-secondary)' }}>Reference</div>
-          <div className="font-mono" style={{ fontWeight: 'var(--weight-semibold)', color: 'var(--color-text-primary)' }}>
-            {r.reservationId}
-          </div>
-        </div>
-        <div>
-          <div style={{ color: 'var(--color-text-secondary)' }}>Allocation</div>
-          <div className="font-mono" style={{ fontWeight: 'var(--weight-semibold)', color: 'var(--color-text-primary)' }}>
-            Coach {r.coachCode} · Seat {r.seatNumber} ({formatSeatPosition(r.seatPosition)})
-          </div>
-        </div>
-        <div>
-          <div style={{ color: 'var(--color-text-secondary)' }}>Total Fare</div>
-          <div style={{ fontWeight: 'var(--weight-semibold)', color: 'var(--color-text-primary)' }}>
-            {formatCurrency(r.fareBreakdown.total, r.trip.currency)}
-          </div>
-        </div>
-        <div>
-          <div style={{ color: 'var(--color-text-secondary)' }}>Timestamps</div>
-          <div className="font-mono" style={{ color: 'var(--color-text-primary)' }}>
-            Created {new Date(r.createdAt).toLocaleString()}
-          </div>
-          {r.heldExpiresAt && r.status === 'HELD' && (
-            <div className="font-mono" style={{ color: 'var(--color-status-held-text)' }}>
-              Expires {new Date(r.heldExpiresAt).toLocaleString()}
-            </div>
-          )}
-          {r.confirmedAt && (
-            <div className="font-mono" style={{ color: 'var(--color-status-confirmed-fg)' }}>
-              Confirmed {new Date(r.confirmedAt).toLocaleString()}
-            </div>
-          )}
-        </div>
-      </div>
-
-      <div style={{ fontSize: 'var(--text-xs)', color: 'var(--color-text-secondary)' }}>
-        Breakdown: Base {formatCurrency(r.fareBreakdown.baseFare, r.trip.currency)} + Berth {formatCurrency(r.fareBreakdown.berthModifier, r.trip.currency)} + Reservation {formatCurrency(r.fareBreakdown.reservationFee, r.trip.currency)} + Service {formatCurrency(r.fareBreakdown.serviceFee, r.trip.currency)} = <strong style={{ color: 'var(--color-text-primary)' }}>{formatCurrency(r.fareBreakdown.total, r.trip.currency)}</strong>
-      </div>
-
-      {r.paymentAttempts && r.paymentAttempts.length > 0 && (
-        <div style={{ fontSize: 'var(--text-xs)', color: 'var(--color-text-secondary)', borderTop: '1px solid var(--color-border-muted)', paddingTop: 'var(--space-2)' }}>
-          <strong>Payment Attempts:</strong>{' '}
-          {r.paymentAttempts.map((pa, idx) => (
-            <span key={pa.id} className="font-mono">
-              {idx > 0 ? ' | ' : ''}
-              {pa.providerReference} ({pa.status})
-            </span>
-          ))}
-        </div>
-      )}
-
-      {r.status === 'HELD' && (
-        <div style={{ display: 'flex', gap: 'var(--space-2)', flexWrap: 'wrap' }}>
-          <Button
-            variant="primary"
-            size="sm"
-            isLoading={confirm.isPending}
-            onClick={() => confirm.mutate({ id: r.reservationId, outcome: 'SUCCESS' })}
-          >
-            Confirm &amp; Pay
-          </Button>
-          <Button
-            variant="secondary"
-            size="sm"
-            isLoading={confirm.isPending}
-            onClick={() => confirm.mutate({ id: r.reservationId, outcome: 'FAILURE' })}
-          >
-            Simulate Payment Failure
-          </Button>
-          <Button
-            variant="danger"
-            size="sm"
-            isLoading={release.isPending}
-            onClick={() => release.mutate(r.reservationId)}
-          >
-            Release Hold
-          </Button>
-        </div>
-      )}
-    </article>
-  );
+  const cancelMutation = useMutation({
+    mutationFn: (pnr: string) => cancelBooking(pnr),
+    onSuccess: (res) => {
+      setActionError(null);
+      setActionSuccess(res.message);
+      setSearchedBooking(null);
+      queryClient.invalidateQueries({ queryKey: queryKeys.bookings.all });
+      refetch();
+    },
+    onError: (err: Error) => {
+      setActionSuccess(null);
+      setActionError(err.message);
+      refetch();
+    },
+  });
 
   if (!user) {
     return (
       <section>
-        <h1 style={{ marginBottom: 'var(--space-2)' }}>My reservations</h1>
+        <h1 style={{ marginBottom: 'var(--space-2)' }}>My bookings</h1>
         <div className="surface-card" style={{ padding: 'var(--space-8)', textAlign: 'center', marginTop: 'var(--space-4)' }}>
-          <h2 style={{ fontSize: 'var(--text-lg)', marginBottom: 'var(--space-2)' }}>Sign in required</h2>
+          <h2 style={{ fontSize: 'var(--text-lg)', marginBottom: 'var(--space-2)' }}>Sign in to view your PNRs</h2>
           <p style={{ color: 'var(--color-text-secondary)', fontSize: 'var(--text-sm)', marginBottom: 'var(--space-5)' }}>
-            Reservations are isolated per authenticated account in PostgreSQL. Sign in or register to view and manage your bookings.
+            Sign in or register an account to inspect your route-based PNR bookings, seat allocations, and payment attempts.
           </p>
           <div style={{ display: 'flex', justifyContent: 'center', gap: 'var(--space-3)' }}>
             <Button variant="primary" onClick={() => openAuthModal('login')}>Sign in</Button>
@@ -237,88 +119,91 @@ export function ReservationsPage() {
     );
   }
 
+  const displayedList = searchedBooking ? [searchedBooking] : bookings;
+
   return (
     <section>
-      <div style={{ marginBottom: 'var(--space-6)' }}>
-        <h1 style={{ marginBottom: 'var(--space-1)' }}>My reservations</h1>
-        <p style={{ color: 'var(--color-text-secondary)', fontSize: 'var(--text-sm)' }}>
-          Signed in as <strong>{user.fullName}</strong> (<span className="font-mono">{user.email}</span>). Showing reservations owned by your account.
-        </p>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 'var(--space-4)', marginBottom: 'var(--space-6)' }}>
+        <div>
+          <h1 style={{ marginBottom: 'var(--space-1)' }}>My bookings (PNR ledger)</h1>
+          <p style={{ fontSize: 'var(--text-sm)', color: 'var(--color-text-secondary)' }}>
+            Inspect route segments, per-passenger seat allocations, payment attempts, or cancel bookings.
+          </p>
+        </div>
+
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (lookupPnr.trim()) lookupMutation.mutate(lookupPnr.trim());
+          }}
+          style={{ display: 'flex', gap: 'var(--space-2)', alignItems: 'center' }}
+        >
+          <input
+            type="text"
+            value={lookupPnr}
+            onChange={(e) => setLookupPnr(e.target.value)}
+            placeholder="Lookup PNR (e.g. PNR20260001)"
+            style={{ width: '210px' }}
+          />
+          <Button type="submit" variant="secondary" size="sm" isLoading={lookupMutation.isPending}>
+            Lookup PNR
+          </Button>
+          {searchedBooking && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => {
+                setSearchedBooking(null);
+                setLookupPnr('');
+              }}
+            >
+              Clear
+            </Button>
+          )}
+        </form>
       </div>
 
-      {/* Reference lookup */}
-      <form
-        onSubmit={handleLookup}
-        className="surface-card"
-        style={{
-          padding: 'var(--space-4) var(--space-5)',
-          marginBottom: 'var(--space-5)',
-          display: 'flex',
-          gap: 'var(--space-3)',
-          alignItems: 'center',
-          flexWrap: 'wrap',
-        }}
-      >
-        <input
-          type="text"
-          value={lookupInput}
-          onChange={(e) => setLookupInput(e.target.value)}
-          placeholder="Lookup by reference (e.g. SL-2026-31587428)"
-          aria-label="Lookup reservation by reference"
-          style={{ flex: 1, minWidth: '240px' }}
-        />
-        <Button type="submit" variant="secondary" size="sm">
-          Lookup reference
-        </Button>
-        {lookupResult && (
-          <Button type="button" variant="ghost" size="sm" onClick={() => { setLookupResult(null); setLookupInput(''); }}>
-            Clear lookup
-          </Button>
-        )}
-      </form>
-
-      {lookupError && (
-        <div style={{ marginBottom: 'var(--space-4)' }}>
-          <ErrorMessage title="Lookup failed" message={lookupError} />
-        </div>
-      )}
-
-      {lookupResult && (
-        <div style={{ marginBottom: 'var(--space-6)' }}>
-          <div style={{ fontSize: 'var(--text-xs)', fontWeight: 'var(--weight-semibold)', color: 'var(--color-accent-primary)', textTransform: 'uppercase' }}>
-            Lookup Result
-          </div>
-          {renderCard(lookupResult)}
-        </div>
-      )}
-
-      {/* Scope & Status filter pills */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 'var(--space-4)', flexWrap: 'wrap', gap: 'var(--space-2)' }}>
+      {/* Filters */}
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 'var(--space-3)', marginBottom: 'var(--space-5)' }}>
         <div style={{ display: 'flex', gap: 'var(--space-2)', flexWrap: 'wrap' }}>
-          {(['ALL', 'HELD', 'CONFIRMED', 'EXPIRED', 'CANCELLED'] as const).map((st) => (
+          {['ALL', 'HELD', 'CONFIRMED', 'EXPIRED', 'CANCELLED'].map((st) => (
             <Button
               key={st}
-              variant={statusFilter === st ? 'primary' : 'secondary'}
+              type="button"
               size="sm"
-              onClick={() => setStatusFilter(st)}
+              variant={statusFilter === st ? 'primary' : 'secondary'}
+              onClick={() => {
+                setSearchedBooking(null);
+                setStatusFilter(st);
+              }}
             >
-              {st}
+              {st === 'ALL' ? 'All statuses' : st}
             </Button>
           ))}
         </div>
-        {user.role === 'OPERATOR' && (
-          <div style={{ display: 'flex', gap: 'var(--space-2)' }}>
-            <Button variant={scope === 'MINE' ? 'primary' : 'ghost'} size="sm" onClick={() => setScope('MINE')}>
-              My bookings
-            </Button>
-            <Button variant={scope === 'ALL' ? 'primary' : 'ghost'} size="sm" onClick={() => setScope('ALL')}>
-              All passengers (Operator)
-            </Button>
-          </div>
+
+        {isOperator && (
+          <Button
+            type="button"
+            size="sm"
+            variant={scopeAll ? 'primary' : 'secondary'}
+            onClick={() => setScopeAll((p) => !p)}
+          >
+            {scopeAll ? 'Showing all platform PNRs' : 'Show all users (Operator)'}
+          </Button>
         )}
       </div>
 
-      {actionMessage && (
+      {actionError && (
+        <ErrorMessage
+          title="Booking action failed"
+          message={actionError}
+          style={{ marginBottom: 'var(--space-4)' }}
+        />
+      )}
+
+      {actionSuccess && (
         <div
           role="status"
           style={{
@@ -327,53 +212,164 @@ export function ReservationsPage() {
             borderRadius: 'var(--radius-md)',
             backgroundColor: 'var(--color-status-confirmed-bg)',
             border: '1px solid var(--color-status-confirmed-border)',
-            color: 'var(--color-status-confirmed-fg)',
+            color: 'var(--color-status-confirmed-text)',
             fontSize: 'var(--text-sm)',
+            display: 'flex',
+            justifyContent: 'space-between',
           }}
         >
-          {actionMessage}
+          <span>{actionSuccess}</span>
+          <Button variant="ghost" size="sm" onClick={() => setActionSuccess(null)}>Dismiss</Button>
         </div>
       )}
 
-      {activeError && (
-        <div
-          role="alert"
-          style={{
-            marginBottom: 'var(--space-4)',
-            padding: 'var(--space-3) var(--space-4)',
-            borderRadius: 'var(--radius-md)',
-            backgroundColor: 'var(--color-status-expired-bg)',
-            border: '1px solid var(--color-status-expired-border)',
-            color: 'var(--color-status-expired-text)',
-            fontSize: 'var(--text-sm)',
-          }}
-        >
-          {activeError}
-        </div>
-      )}
-
-      {query.isLoading && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-4)' }}>
-          <Skeleton height="120px" />
-          <Skeleton height="120px" />
-        </div>
-      )}
-
-      {query.isError && (
+      {isError && (
         <ErrorMessage
-          title="Could not load reservations"
-          message={query.error instanceof Error ? query.error.message : 'Network error'}
-          onRetry={() => query.refetch()}
+          title="Could not load bookings"
+          message="Failed to query /api/v1/bookings."
+          onRetry={() => refetch()}
+          style={{ marginBottom: 'var(--space-4)' }}
         />
       )}
 
-      {!query.isLoading && !query.isError && reservations.length === 0 && (
-        <div className="surface-card" style={{ padding: 'var(--space-6)', textAlign: 'center', color: 'var(--color-text-secondary)' }}>
-          No reservations found for filter <strong>{statusFilter}</strong>.
+      {isLoading ? (
+        <Skeleton width="100%" height="220px" />
+      ) : displayedList.length === 0 ? (
+        <div className="surface-card" style={{ padding: 'var(--space-8)', textAlign: 'center', fontSize: 'var(--text-sm)', color: 'var(--color-text-secondary)' }}>
+          No PNR bookings found for the selected filter.
+        </div>
+      ) : (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-4)' }}>
+          {displayedList.map((bk) => (
+            <div key={bk.bookingId} className="surface-card" style={{ padding: 'var(--space-5)' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 'var(--space-3)', marginBottom: 'var(--space-4)' }}>
+                <div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)', flexWrap: 'wrap' }}>
+                    <span className="font-mono" style={{ fontSize: 'var(--text-base)', fontWeight: 'var(--weight-bold)', color: 'var(--color-accent-primary)' }}>
+                      {bk.pnr}
+                    </span>
+                    <Badge variant={getBadgeVariant(bk.bookingStatus)}>{bk.bookingStatus}</Badge>
+                    <span className="font-mono" style={{ fontSize: 'var(--text-xs)', color: 'var(--color-text-secondary)' }}>
+                      {bk.trainNumber} · {bk.trainName} ({bk.classCode})
+                    </span>
+                  </div>
+                  <div style={{ fontSize: 'var(--text-sm)', color: 'var(--color-text-primary)', marginTop: '6px' }}>
+                    <span className="font-mono" style={{ fontWeight: 'var(--weight-semibold)' }}>
+                      {bk.fromStationCode} → {bk.toStationCode}
+                    </span>{' '}
+                    <span style={{ color: 'var(--color-text-secondary)' }}>
+                      · Stop #{bk.fromStopSequence} to #{bk.toStopSequence} · {bk.distanceKm} km · Date {bk.serviceDate}
+                    </span>
+                  </div>
+                </div>
+
+                <div style={{ textAlign: 'right' }}>
+                  <div className="font-mono" style={{ fontSize: 'var(--text-lg)', fontWeight: 'var(--weight-bold)' }}>
+                    {formatCurrency(bk.fareBreakdown.totalAmount)}
+                  </div>
+                  <div style={{ fontSize: '11px', color: 'var(--color-text-secondary)' }}>
+                    {bk.passengers.length} passenger{bk.passengers.length > 1 ? 's' : ''}
+                  </div>
+                </div>
+              </div>
+
+              {bk.bookingStatus === 'HELD' && bk.holdExpiresAt && (
+                <div style={{ marginBottom: 'var(--space-4)' }}>
+                  <HoldCountdown
+                    expiresAt={bk.holdExpiresAt}
+                    seatNumber={bk.passengers.map((p) => `${p.coachCode}-${p.seatNumber}`).join(', ')}
+                    onExpire={() => refetch()}
+                  />
+                </div>
+              )}
+
+              {/* Passengers & Seat Allocations */}
+              <div style={{ overflowX: 'auto', marginBottom: 'var(--space-4)' }}>
+                <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 'var(--text-xs)' }}>
+                  <thead>
+                    <tr style={{ borderBottom: '1px solid var(--color-border-default)', textAlign: 'left', color: 'var(--color-text-secondary)' }}>
+                      <th style={{ padding: '6px 8px' }}>#</th>
+                      <th style={{ padding: '6px 8px' }}>Passenger</th>
+                      <th style={{ padding: '6px 8px' }}>Age / Gender</th>
+                      <th style={{ padding: '6px 8px' }}>Allocated Seat</th>
+                      <th style={{ padding: '6px 8px' }}>Berth</th>
+                      <th style={{ padding: '6px 8px' }}>Allocation State</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {bk.passengers.map((p) => (
+                      <tr key={p.passengerId} style={{ borderBottom: '1px solid var(--color-border-muted)' }}>
+                        <td className="font-mono" style={{ padding: '6px 8px' }}>{p.passengerNumber}</td>
+                        <td style={{ padding: '6px 8px', fontWeight: 'var(--weight-medium)' }}>{p.passengerName}</td>
+                        <td className="font-mono" style={{ padding: '6px 8px' }}>{p.age} · {p.gender}</td>
+                        <td className="font-mono" style={{ padding: '6px 8px', fontWeight: 'var(--weight-bold)', color: 'var(--color-accent-primary)' }}>
+                          {p.coachCode}-{p.seatNumber}
+                        </td>
+                        <td className="font-mono" style={{ padding: '6px 8px' }}>{p.berthType}</td>
+                        <td style={{ padding: '6px 8px' }}>
+                          <Badge variant={getBadgeVariant(p.allocationStatus)}>{p.allocationStatus}</Badge>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              {/* Payment Attempts */}
+              {bk.paymentAttempts.length > 0 && (
+                <div style={{ marginBottom: 'var(--space-4)', fontSize: 'var(--text-xs)', color: 'var(--color-text-secondary)' }}>
+                  <strong>Payment Attempts:</strong>{' '}
+                  {bk.paymentAttempts.map((pa, idx) => (
+                    <span key={pa.id} className="font-mono">
+                      {idx > 0 ? ' | ' : ''}
+                      {pa.status} ({pa.paymentMethod} · {pa.providerReference})
+                    </span>
+                  ))}
+                </div>
+              )}
+
+              {/* Actions */}
+              {bk.canCancel && (
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 'var(--space-3)', paddingTop: 'var(--space-3)', borderTop: '1px solid var(--color-border-muted)' }}>
+                  <span style={{ fontSize: '11px', color: 'var(--color-text-secondary)', maxWidth: '460px' }}>
+                    {bk.cancellationPolicy}
+                  </span>
+                  <div style={{ display: 'flex', gap: 'var(--space-2)', flexWrap: 'wrap' }}>
+                    {bk.bookingStatus === 'HELD' && (
+                      <>
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          isLoading={confirmMutation.isPending}
+                          onClick={() => confirmMutation.mutate({ pnr: bk.pnr, outcome: 'SUCCESS' })}
+                        >
+                          Confirm &amp; pay
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          isLoading={confirmMutation.isPending}
+                          onClick={() => confirmMutation.mutate({ pnr: bk.pnr, outcome: 'FAILURE' })}
+                        >
+                          Simulate payment fail
+                        </Button>
+                      </>
+                    )}
+                    <Button
+                      size="sm"
+                      variant="danger"
+                      isLoading={cancelMutation.isPending}
+                      onClick={() => cancelMutation.mutate(bk.pnr)}
+                    >
+                      {bk.bookingStatus === 'HELD' ? 'Release hold' : 'Cancel booking'}
+                    </Button>
+                  </div>
+                </div>
+              )}
+            </div>
+          ))}
         </div>
       )}
-
-      {reservations.map(renderCard)}
     </section>
   );
-}
+};

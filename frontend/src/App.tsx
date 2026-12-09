@@ -1,12 +1,11 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { AuthProvider } from './context/AuthContext';
+import { AuthProvider, useAuth } from './context/AuthContext';
 import { AppShell } from './components/layout/AppShell';
 import type { NavTab } from './components/layout/TopNav';
 import { BookingPage } from './features/booking/BookingPage';
 import { ReservationsPage } from './features/booking/ReservationsPage';
-import { OperationsPage } from './features/operations/OperationsPage';
-import { ConcurrencyLabPage } from './features/concurrency/ConcurrencyLabPage';
+import { AdminPanel } from './features/admin/AdminPanel';
 import './styles/global.css';
 
 const queryClient = new QueryClient({
@@ -19,23 +18,34 @@ const queryClient = new QueryClient({
   },
 });
 
-export const App: React.FC = () => {
+const AppContent: React.FC = () => {
+  const { user } = useAuth();
   const [activeTab, setActiveTab] = useState<NavTab>('booking');
 
+  useEffect(() => {
+    if (activeTab === 'admin' && user?.role !== 'ADMIN') {
+      setActiveTab('booking');
+    }
+  }, [activeTab, user?.role]);
+
+  return (
+    <AppShell activeTab={activeTab} onTabChange={setActiveTab}>
+      {activeTab === 'booking' && (
+        <BookingPage onNavigateToReservations={() => setActiveTab('reservations')} />
+      )}
+
+      {activeTab === 'reservations' && <ReservationsPage />}
+
+      {activeTab === 'admin' && user?.role === 'ADMIN' && <AdminPanel />}
+    </AppShell>
+  );
+};
+
+export const App: React.FC = () => {
   return (
     <QueryClientProvider client={queryClient}>
       <AuthProvider>
-        <AppShell activeTab={activeTab} onTabChange={setActiveTab}>
-          {activeTab === 'booking' && (
-            <BookingPage onNavigateToReservations={() => setActiveTab('reservations')} />
-          )}
-
-          {activeTab === 'reservations' && <ReservationsPage />}
-
-          {activeTab === 'operations' && <OperationsPage />}
-
-          {activeTab === 'simulation' && <ConcurrencyLabPage />}
-        </AppShell>
+        <AppContent />
       </AuthProvider>
     </QueryClientProvider>
   );

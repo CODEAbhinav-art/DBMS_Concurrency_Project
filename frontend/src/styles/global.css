@@ -175,7 +175,9 @@ label {
     font-size: var(--text-2xl);
   }
 
-  .trip-search-grid {
+  .trip-search-grid,
+  .journey-search-grid,
+  .passenger-row-grid {
     grid-template-columns: 1fr !important;
   }
   
@@ -308,5 +310,44 @@ label {
   h1 {
     font-size: var(--text-xl) !important;
     line-height: 1.25 !important;
+  }
+}
+
+/* Admin Section Layout */
+.admin-layout-grid {
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr);
+  gap: var(--space-5);
+  align-items: start;
+}
+
+.admin-sidebar {
+  background-color: var(--color-bg-surface);
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-lg);
+  padding: var(--space-3);
+  position: sticky;
+  top: 76px;
+}
+
+.admin-sidebar-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+@media (max-width: 860px) {
+  .admin-layout-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .admin-sidebar {
+    position: static;
+  }
+
+  .admin-sidebar-list {
+    flex-direction: row;
+    flex-wrap: wrap;
+    gap: 6px;
   }
 }

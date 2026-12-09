@@ -93,6 +93,47 @@ def check_invariants(session: Session) -> dict[str, int]:
         )
     ).scalar_one()
 
+    overdue_booking_holds = session.execute(
+        text(
+            """
+            SELECT COUNT(*)
+            FROM bookings
+            WHERE booking_status = 'HELD'
+              AND hold_expires_at <= clock_timestamp()
+            """
+        )
+    ).scalar_one()
+
+    overlapping_segment_allocations = session.execute(
+        text(
+            """
+            SELECT COUNT(*)
+            FROM seat_allocations a
+            JOIN seat_allocations b
+              ON a.run_seat_id = b.run_seat_id
+             AND a.allocation_id < b.allocation_id
+             AND a.status IN ('HELD', 'CONFIRMED')
+             AND b.status IN ('HELD', 'CONFIRMED')
+             AND a.from_stop_sequence < b.to_stop_sequence
+             AND b.from_stop_sequence < a.to_stop_sequence
+            """
+        )
+    ).scalar_one()
+
+    booking_allocation_mismatch = session.execute(
+        text(
+            """
+            SELECT COUNT(*)
+            FROM seat_allocations sa
+            JOIN bookings b ON b.booking_id = sa.booking_id
+            WHERE sa.status <> b.booking_status
+               OR sa.train_run_id <> b.train_run_id
+               OR sa.from_stop_sequence <> b.from_stop_sequence
+               OR sa.to_stop_sequence <> b.to_stop_sequence
+            """
+        )
+    ).scalar_one()
+
     return {
         "duplicate_active_reservations": int(dup_active),
         "active_reservation_with_available_inventory": int(active_vs_available),
@@ -100,6 +141,9 @@ def check_invariants(session: Session) -> dict[str, int]:
         "confirmed_inventory_mismatch": int(confirmed_mismatch),
         "orphan_held_or_booked_inventory": int(orphan_inventory),
         "overdue_holds_pending_expiry": int(overdue_holds),
+        "overlapping_segment_allocations": int(overlapping_segment_allocations),
+        "booking_allocation_mismatch": int(booking_allocation_mismatch),
+        "overdue_booking_holds_pending_expiry": int(overdue_booking_holds),
     }
 
 
@@ -114,6 +158,8 @@ def main() -> int:
             + report["held_inventory_mismatch"]
             + report["confirmed_inventory_mismatch"]
             + report["orphan_held_or_booked_inventory"]
+            + report["overlapping_segment_allocations"]
+            + report["booking_allocation_mismatch"]
         )
         return 1 if violations > 0 else 0
 

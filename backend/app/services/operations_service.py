@@ -4,11 +4,14 @@ from fastapi import HTTPException, status
 from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
+from app.db.models.booking import Booking, SeatAllocation
 from app.db.models.coach import Coach
 from app.db.models.outbox import OutboxEvent
 from app.db.models.payment_attempt import PaymentAttempt
 from app.db.models.reservation import Reservation
 from app.db.models.seat import Seat
+from app.db.models.train import Train, TrainRoute
+from app.db.models.train_run import RunSeat, TrainRun
 from app.db.models.trip import Trip
 from app.db.models.trip_seat import TripSeat
 from app.db.models.user import User
@@ -22,6 +25,7 @@ from app.schemas.operations import (
     PaymentAttemptItemSchema,
     PaymentSummarySchema,
     ReservationSummarySchema,
+    RunSeatMaintenanceResponse,
     SeatMaintenanceUpdateResponse,
 )
 
@@ -107,12 +111,55 @@ def compute_invariants(session: Session) -> InvariantReportSchema:
         )
     ).scalar_one()
 
+    overlapping_allocs = session.execute(
+        text(
+            """
+            SELECT COUNT(*)
+            FROM seat_allocations a
+            JOIN seat_allocations b
+              ON a.run_seat_id = b.run_seat_id
+             AND a.allocation_id < b.allocation_id
+             AND a.status IN ('HELD', 'CONFIRMED')
+             AND b.status IN ('HELD', 'CONFIRMED')
+             AND a.from_stop_sequence < b.to_stop_sequence
+             AND b.from_stop_sequence < a.to_stop_sequence
+            """
+        )
+    ).scalar_one()
+
+    booking_alloc_mismatch = session.execute(
+        text(
+            """
+            SELECT COUNT(*)
+            FROM seat_allocations sa
+            JOIN bookings b ON b.booking_id = sa.booking_id
+            WHERE sa.status <> b.booking_status
+               OR sa.train_run_id <> b.train_run_id
+               OR sa.from_stop_sequence <> b.from_stop_sequence
+               OR sa.to_stop_sequence <> b.to_stop_sequence
+            """
+        )
+    ).scalar_one()
+
+    overdue_booking_holds = session.execute(
+        text(
+            """
+            SELECT COUNT(*)
+            FROM bookings
+            WHERE booking_status = 'HELD'
+              AND hold_expires_at <= clock_timestamp()
+            """
+        )
+    ).scalar_one()
+
     violations = (
         int(dup_active)
         + int(active_vs_available)
         + int(held_mismatch)
         + int(confirmed_mismatch)
         + int(orphan_inventory)
+        + int(overlapping_allocs)
+        + int(booking_alloc_mismatch)
     )
 
     return InvariantReportSchema(
@@ -122,6 +169,9 @@ def compute_invariants(session: Session) -> InvariantReportSchema:
         confirmedInventoryMismatch=int(confirmed_mismatch),
         orphanHeldOrBookedInventory=int(orphan_inventory),
         overdueHoldsPendingExpiry=int(overdue_holds),
+        overlappingSegmentAllocations=int(overlapping_allocs),
+        bookingAllocationStatusMismatch=int(booking_alloc_mismatch),
+        overdueBookingHoldsPendingExpiry=int(overdue_booking_holds),
         isHealthy=(violations == 0),
     )
 
@@ -201,15 +251,16 @@ def get_operations_overview(session: Session) -> OperationsOverviewResponse:
     ]
 
     pay_rows = session.execute(
-        select(PaymentAttempt, Reservation.reservation_reference)
-        .join(Reservation, PaymentAttempt.reservation_id == Reservation.id)
+        select(PaymentAttempt, Reservation.reservation_reference, Booking.pnr)
+        .outerjoin(Reservation, PaymentAttempt.reservation_id == Reservation.id)
+        .outerjoin(Booking, PaymentAttempt.booking_id == Booking.booking_id)
         .order_by(PaymentAttempt.created_at.desc())
         .limit(15)
     ).all()
     recent_payments = [
         PaymentAttemptItemSchema(
             id=str(pa.id),
-            reservationReference=ref,
+            reservationReference=pnr or ref or "UNKNOWN",
             amount=float(pa.amount),
             currency=pa.currency,
             paymentMethod=pa.payment_method,
@@ -218,8 +269,45 @@ def get_operations_overview(session: Session) -> OperationsOverviewResponse:
             failureReason=pa.failure_reason,
             createdAt=pa.created_at.isoformat(),
         )
-        for pa, ref in pay_rows
+        for pa, ref, pnr in pay_rows
     ]
+
+    booking_counts = dict(
+        session.execute(
+            select(Booking.booking_status, func.count(Booking.booking_id)).group_by(Booking.booking_status)
+        ).all()
+    )
+    booking_total = sum(booking_counts.values())
+    active_seg_allocs = session.execute(
+        select(func.count(SeatAllocation.allocation_id)).where(SeatAllocation.status.in_(["HELD", "CONFIRMED"]))
+    ).scalar_one()
+
+    booking_holds = session.execute(
+        select(Booking, User, Train)
+        .join(User, Booking.user_id == User.id)
+        .join(TrainRun, Booking.train_run_id == TrainRun.train_run_id)
+        .join(TrainRoute, TrainRun.route_id == TrainRoute.route_id)
+        .join(Train, TrainRoute.train_id == Train.train_id)
+        .where(Booking.booking_status == "HELD")
+        .order_by(Booking.hold_expires_at.asc())
+        .limit(15)
+    ).all()
+    for bk, user, train in booking_holds:
+        exp = bk.hold_expires_at
+        sec_rem = int((exp - db_now).total_seconds()) if exp else 0
+        hold_queue.append(
+            HoldQueueItemSchema(
+                reservationReference=bk.pnr,
+                passengerName=user.full_name,
+                passengerEmail=user.email,
+                trainNumber=train.train_number,
+                coachCode=f"seg[{bk.from_stop_sequence},{bk.to_stop_sequence})",
+                seatNumber=f"{bk.passenger_count} pax",
+                holdExpiresAt=exp.isoformat() if exp else None,
+                secondsRemaining=sec_rem,
+                isOverdue=(sec_rem <= 0),
+            )
+        )
 
     return OperationsOverviewResponse(
         inventorySummary=InventorySummarySchema(
@@ -236,6 +324,14 @@ def get_operations_overview(session: Session) -> OperationsOverviewResponse:
             expired=res_counts.get("EXPIRED", 0),
             cancelled=res_counts.get("CANCELLED", 0),
         ),
+        bookingSummary=ReservationSummarySchema(
+            total=booking_total,
+            held=booking_counts.get("HELD", 0),
+            confirmed=booking_counts.get("CONFIRMED", 0),
+            expired=booking_counts.get("EXPIRED", 0),
+            cancelled=booking_counts.get("CANCELLED", 0),
+        ),
+        activeSegmentAllocations=int(active_seg_allocs),
         paymentSummary=PaymentSummarySchema(
             total=pay_total,
             succeeded=pay_counts.get("SUCCEEDED", 0),
@@ -311,4 +407,54 @@ def update_seat_maintenance_status(
         seatNumber=seat.seat_number,
         status=trip_seat.status,
         message=f"Seat {seat.seat_number} {action_word}.",
+    )
+
+
+def update_run_seat_maintenance(
+    session: Session,
+    run_seat_id: str,
+    is_enabled: bool,
+) -> RunSeatMaintenanceResponse:
+    """Safely enable or disable a RunSeat for maintenance if no active segment allocation exists."""
+    try:
+        rs_uuid = uuid.UUID(run_seat_id)
+    except ValueError:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={"code": "VALIDATION_ERROR", "message": "Invalid runSeatId UUID."},
+        )
+
+    rs = session.execute(
+        select(RunSeat).where(RunSeat.run_seat_id == rs_uuid).with_for_update()
+    ).scalar_one_or_none()
+    if not rs:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={"code": "RUN_SEAT_NOT_FOUND", "message": "Run seat record not found."},
+        )
+
+    if not is_enabled:
+        active_cnt = session.execute(
+            select(func.count(SeatAllocation.allocation_id)).where(
+                SeatAllocation.run_seat_id == rs.run_seat_id,
+                SeatAllocation.status.in_(["HELD", "CONFIRMED"]),
+            )
+        ).scalar_one()
+        if active_cnt > 0:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail={
+                    "code": "RUN_SEAT_IN_USE",
+                    "message": "Cannot disable a seat with active HELD or CONFIRMED segment allocations.",
+                },
+            )
+
+    seat = session.get(Seat, rs.seat_id)
+    rs.is_enabled = is_enabled
+    session.commit()
+    return RunSeatMaintenanceResponse(
+        runSeatId=str(rs.run_seat_id),
+        seatNumber=seat.seat_number if seat else "UNKNOWN",
+        isEnabled=rs.is_enabled,
+        message=f"Seat {seat.seat_number if seat else rs.run_seat_id} {'enabled' if rs.is_enabled else 'disabled'}.",
     )

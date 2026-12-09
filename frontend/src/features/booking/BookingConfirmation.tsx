@@ -1,230 +1,149 @@
 import React from 'react';
-import type { Reservation } from '../../types';
-import { formatCurrency, formatDate } from '../../lib/formatters';
-import { formatSeatPosition } from '../../lib/seatClassification';
+import type { BookingDetail } from '../../types/railway';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
+import { formatCurrency } from '../../lib/formatters';
 
 interface BookingConfirmationProps {
-  reservation: Reservation;
-  onBookAnother: () => void;
-  onViewReservations?: () => void;
+  booking: BookingDetail;
+  onStartNewBooking: () => void;
+  onViewBookings: () => void;
 }
 
 export const BookingConfirmation: React.FC<BookingConfirmationProps> = ({
-  reservation,
-  onBookAnother,
-  onViewReservations,
+  booking,
+  onStartNewBooking,
+  onViewBookings,
 }) => {
-  const berthLabel = formatSeatPosition(reservation.seatPosition);
-
   return (
-    <div
-      style={{
-        maxWidth: '640px',
-        margin: '0 auto',
-      }}
-    >
-      <div
-        className="surface-card"
-        style={{
-          padding: 'var(--space-8)',
-          boxShadow: 'var(--shadow-md)',
-        }}
-      >
-        {/* Header confirmation icon & badge */}
-        <div style={{ textAlign: 'center', marginBottom: 'var(--space-6)' }}>
-          <div
-            style={{
-              width: '48px',
-              height: '48px',
-              borderRadius: 'var(--radius-full)',
-              backgroundColor: 'var(--color-status-confirmed-bg)',
-              color: 'var(--color-status-confirmed-fg)',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              fontSize: '22px',
-              margin: '0 auto var(--space-3)',
-              border: '2px solid var(--color-status-confirmed-border)',
-            }}
-          >
-            ✓
-          </div>
-          <h2 style={{ fontSize: 'var(--text-2xl)', marginBottom: 'var(--space-1)' }}>
-            Reservation confirmed
-          </h2>
-          <p style={{ fontSize: 'var(--text-sm)', color: 'var(--color-text-secondary)' }}>
-            Your seat allocation is confirmed.
-          </p>
-        </div>
-
-        {/* Reservation ID Block */}
-        <div
-          style={{
-            backgroundColor: 'var(--color-bg-subtle)',
-            border: '1px solid var(--color-border-default)',
-            borderRadius: 'var(--radius-lg)',
-            padding: 'var(--space-4) var(--space-5)',
-            textAlign: 'center',
-            marginBottom: 'var(--space-6)',
-          }}
-        >
-          <div
-            style={{
-              fontSize: 'var(--text-xs)',
-              fontWeight: 'var(--weight-semibold)',
-              color: 'var(--color-text-secondary)',
-              textTransform: 'uppercase',
-              letterSpacing: '0.05em',
-              marginBottom: 'var(--space-1)',
-            }}
-          >
-            Reservation Reference
-          </div>
-          <div
-            className="font-mono"
-            style={{
-              fontSize: 'var(--text-2xl)',
-              fontWeight: 'var(--weight-bold)',
-              color: 'var(--color-text-primary)',
-              letterSpacing: '-0.02em',
-            }}
-          >
-            {reservation.reservationId}
-          </div>
-          <div style={{ marginTop: 'var(--space-2)' }}>
-            <Badge variant="confirmed">Reservation Status: CONFIRMED</Badge>
-          </div>
-          <div style={{ marginTop: 'var(--space-2)', fontSize: 'var(--text-xs)', color: 'var(--color-text-secondary)' }}>
-            {import.meta.env.VITE_USE_MOCK_DATA !== 'false' ? 'Demo reservation stored in this browser session.' : 'Reservation stored in the project database.'}
-          </div>
-        </div>
-
-        {/* Journey & Seat Breakdown */}
+    <div style={{ maxWidth: '720px', margin: 'var(--space-6) auto' }}>
+      <div className="surface-card" style={{ padding: 'var(--space-8)' }}>
         <div
           style={{
             display: 'flex',
-            flexDirection: 'column',
-            gap: 'var(--space-3)',
-            borderTop: '1px solid var(--color-border-default)',
-            paddingTop: 'var(--space-5)',
-            marginBottom: 'var(--space-6)',
-            fontSize: 'var(--text-sm)',
+            justifyContent: 'space-between',
+            alignItems: 'flex-start',
+            flexWrap: 'wrap',
+            gap: 'var(--space-4)',
+            borderBottom: '1px solid var(--color-border-muted)',
+            paddingBottom: 'var(--space-5)',
+            marginBottom: 'var(--space-5)',
           }}
         >
-          <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-            <span style={{ color: 'var(--color-text-secondary)' }}>Passenger</span>
-            <span style={{ fontWeight: 'var(--weight-semibold)', color: 'var(--color-text-primary)' }}>
-              {reservation.passenger.fullName}
-            </span>
+          <div>
+            <Badge variant="confirmed">Booking Status: {booking.bookingStatus}</Badge>
+            <h2 style={{ fontSize: 'var(--text-2xl)', marginTop: 'var(--space-2)' }}>
+              E-Ticket Confirmed
+            </h2>
+            <p style={{ fontSize: 'var(--text-sm)', color: 'var(--color-text-secondary)', marginTop: '4px' }}>
+              Segment allocations committed in PostgreSQL with non-overlapping interval guarantees.
+            </p>
           </div>
-
-          <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-            <span style={{ color: 'var(--color-text-secondary)' }}>Journey route</span>
-            <span style={{ fontWeight: 'var(--weight-medium)', color: 'var(--color-text-primary)' }}>
-              {reservation.trip.origin.city} ({reservation.trip.origin.code}) → {reservation.trip.destination.city} ({reservation.trip.destination.code})
-            </span>
-          </div>
-
-          <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-            <span style={{ color: 'var(--color-text-secondary)' }}>Train &amp; Service</span>
-            <span className="font-mono" style={{ color: 'var(--color-text-primary)' }}>
-              {reservation.trip.tripNumber} — {reservation.trip.name}
-            </span>
-          </div>
-
-          <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-            <span style={{ color: 'var(--color-text-secondary)' }}>Departure date</span>
-            <span style={{ color: 'var(--color-text-primary)' }}>
-              {formatDate(reservation.trip.departureDate)} at {reservation.trip.departureTime}
-            </span>
-          </div>
-
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <span style={{ color: 'var(--color-text-secondary)' }}>Seat allocated</span>
-            <span
-              className="font-mono"
-              style={{
-                fontWeight: 'var(--weight-bold)',
-                color: 'var(--color-accent-primary)',
-                backgroundColor: 'var(--color-accent-primary-subtle)',
-                padding: '2px 8px',
-                borderRadius: 'var(--radius-md)',
-              }}
-            >
-              Coach {reservation.coachCode} &nbsp;·&nbsp; Seat {reservation.seatNumber} — {berthLabel}
-            </span>
-          </div>
-
-          <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-            <span style={{ color: 'var(--color-text-secondary)' }}>Confirmation timestamp</span>
-            <span className="font-mono" style={{ color: 'var(--color-text-secondary)', fontSize: '0.8125rem' }}>
-              {reservation.confirmedAt ? new Date(reservation.confirmedAt).toLocaleString() : 'Just now'}
-            </span>
-          </div>
-
-          {/* Pricing Verification Breakdown */}
-          <div style={{ borderTop: '1px solid var(--color-border-muted)', paddingTop: 'var(--space-3)', display: 'flex', flexDirection: 'column', gap: 'var(--space-1)' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 'var(--text-xs)' }}>
-              <span style={{ color: 'var(--color-text-secondary)' }}>Base journey fare</span>
-              <span style={{ color: 'var(--color-text-primary)' }}>
-                {formatCurrency(reservation.fareBreakdown.baseFare, reservation.trip.currency)}
-              </span>
+          <div style={{ textAlign: 'right' }}>
+            <div style={{ fontSize: 'var(--text-xs)', color: 'var(--color-text-secondary)' }}>PNR Number</div>
+            <div className="font-mono" style={{ fontSize: 'var(--text-xl)', fontWeight: 'var(--weight-bold)', color: 'var(--color-accent-primary)' }}>
+              {booking.pnr}
             </div>
-            {reservation.fareBreakdown.berthModifier > 0 && (
-              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 'var(--text-xs)' }}>
-                <span style={{ color: 'var(--color-text-secondary)' }}>Berth preference ({berthLabel})</span>
-                <span style={{ color: 'var(--color-text-primary)' }}>
-                  +{formatCurrency(reservation.fareBreakdown.berthModifier, reservation.trip.currency)}
-                </span>
-              </div>
-            )}
-            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 'var(--text-xs)' }}>
-              <span style={{ color: 'var(--color-text-secondary)' }}>Reservation fee</span>
-              <span style={{ color: 'var(--color-text-primary)' }}>
-                {formatCurrency(reservation.fareBreakdown.reservationFee, reservation.trip.currency)}
-              </span>
-            </div>
-            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 'var(--text-xs)' }}>
-              <span style={{ color: 'var(--color-text-secondary)' }}>Service charge</span>
-              <span style={{ color: 'var(--color-text-primary)' }}>
-                {formatCurrency(reservation.fareBreakdown.serviceFee, reservation.trip.currency)}
-              </span>
-            </div>
-          </div>
-
-          <div style={{ display: 'flex', justifyContent: 'space-between', borderTop: '1px solid var(--color-border-default)', paddingTop: 'var(--space-3)' }}>
-            <span style={{ fontWeight: 'var(--weight-semibold)', color: 'var(--color-text-primary)' }}>Payment total</span>
-            <span style={{ fontSize: 'var(--text-lg)', fontWeight: 'var(--weight-bold)', color: 'var(--color-status-confirmed-fg)' }}>
-              {formatCurrency(reservation.fareBreakdown.total, reservation.trip.currency)} (Simulated gateway)
-            </span>
           </div>
         </div>
 
-        {/* Actions */}
+        {/* Train & Journey Summary */}
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))',
+            gap: 'var(--space-4)',
+            padding: 'var(--space-4)',
+            backgroundColor: 'var(--color-bg-base)',
+            borderRadius: 'var(--radius-lg)',
+            border: '1px solid var(--color-border-default)',
+            marginBottom: 'var(--space-5)',
+          }}
+        >
+          <div>
+            <div style={{ fontSize: 'var(--text-xs)', color: 'var(--color-text-secondary)' }}>Train</div>
+            <div className="font-mono" style={{ fontWeight: 'var(--weight-semibold)' }}>
+              {booking.trainNumber} · {booking.trainName}
+            </div>
+          </div>
+          <div>
+            <div style={{ fontSize: 'var(--text-xs)', color: 'var(--color-text-secondary)' }}>Journey Segment</div>
+            <div className="font-mono" style={{ fontWeight: 'var(--weight-semibold)' }}>
+              {booking.fromStationCode} → {booking.toStationCode} ({booking.distanceKm} km)
+            </div>
+          </div>
+          <div>
+            <div style={{ fontSize: 'var(--text-xs)', color: 'var(--color-text-secondary)' }}>Class & Date</div>
+            <div className="font-mono" style={{ fontWeight: 'var(--weight-semibold)' }}>
+              {booking.classCode} ({booking.className}) · {booking.serviceDate}
+            </div>
+          </div>
+        </div>
+
+        {/* Passengers & Allocated Berths */}
+        <h3 style={{ fontSize: 'var(--text-base)', marginBottom: 'var(--space-3)' }}>Passenger Seat Allocations</h3>
+        <div style={{ overflowX: 'auto', marginBottom: 'var(--space-5)' }}>
+          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 'var(--text-sm)' }}>
+            <thead>
+              <tr style={{ borderBottom: '1px solid var(--color-border-default)', textAlign: 'left', color: 'var(--color-text-secondary)', fontSize: 'var(--text-xs)' }}>
+                <th style={{ padding: '8px' }}>#</th>
+                <th style={{ padding: '8px' }}>Passenger</th>
+                <th style={{ padding: '8px' }}>Age / Gender</th>
+                <th style={{ padding: '8px' }}>Coach / Seat</th>
+                <th style={{ padding: '8px' }}>Berth</th>
+              </tr>
+            </thead>
+            <tbody>
+              {booking.passengers.map((p) => (
+                <tr key={p.passengerId} style={{ borderBottom: '1px solid var(--color-border-muted)' }}>
+                  <td className="font-mono" style={{ padding: '8px' }}>{p.passengerNumber}</td>
+                  <td style={{ padding: '8px', fontWeight: 'var(--weight-medium)' }}>{p.passengerName}</td>
+                  <td className="font-mono" style={{ padding: '8px' }}>{p.age} · {p.gender}</td>
+                  <td className="font-mono" style={{ padding: '8px', fontWeight: 'var(--weight-bold)', color: 'var(--color-accent-primary)' }}>
+                    {p.coachCode}-{p.seatNumber}
+                  </td>
+                  <td className="font-mono" style={{ padding: '8px' }}>{p.berthType}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+
+        {/* Fare Paid & Actions */}
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            padding: 'var(--space-4)',
+            backgroundColor: 'var(--color-status-confirmed-bg)',
+            border: '1px solid var(--color-status-confirmed-border)',
+            borderRadius: 'var(--radius-lg)',
+            marginBottom: 'var(--space-5)',
+          }}
+        >
+          <div>
+            <div style={{ fontSize: 'var(--text-xs)', color: 'var(--color-status-confirmed-text)' }}>
+              Total Fare Paid ({booking.passengers.length} passenger{booking.passengers.length > 1 ? 's' : ''})
+            </div>
+            <div style={{ fontSize: '11px', color: 'var(--color-text-secondary)' }}>
+              Confirmed: {booking.confirmedAt ? new Date(booking.confirmedAt).toLocaleString('en-IN') : '—'}
+            </div>
+          </div>
+          <div className="font-mono" style={{ fontSize: 'var(--text-2xl)', fontWeight: 'var(--weight-bold)', color: 'var(--color-status-confirmed-text)' }}>
+            {formatCurrency(booking.fareBreakdown.totalAmount)}
+          </div>
+        </div>
+
         <div style={{ display: 'flex', gap: 'var(--space-3)', flexWrap: 'wrap' }}>
-          <Button
-            variant="primary"
-            onClick={onBookAnother}
-            style={{ flex: 1 }}
-          >
-            Book another journey
+          <Button variant="primary" onClick={onViewBookings}>
+            View in My bookings
           </Button>
-          {onViewReservations && (
-            <Button
-              variant="secondary"
-              onClick={onViewReservations}
-              style={{ flex: 1 }}
-            >
-              View in My reservations
-            </Button>
-          )}
-          <Button
-            variant="ghost"
-            onClick={() => window.print()}
-          >
-            Print receipt
+          <Button variant="secondary" onClick={() => window.print()}>
+            Print / Save ticket
+          </Button>
+          <Button variant="ghost" onClick={onStartNewBooking}>
+            Book another journey
           </Button>
         </div>
       </div>

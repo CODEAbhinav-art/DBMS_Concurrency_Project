@@ -397,24 +397,32 @@ Explicitly releases a seat hold prior to timer expiration.
 
 ---
 
-## 4. Authentication, Operations & Concurrency Lab Extensions
+## 4. Authentication, Route-Based Railway & Admin Extensions
 
-All reservation mutations, reservation lookups (`GET /reservations*`), and concurrency lab triggers require an `Authorization: Bearer <accessToken>` header. Operations endpoints require an authenticated `OPERATOR` account.
+All booking mutations, booking lookups (`GET /bookings*`), and Admin APIs require an `Authorization: Bearer <accessToken>` header. Admin endpoints enforce `user.role == 'ADMIN'` via `require_admin` (`403 ADMIN_ROLE_REQUIRED`).
 
 ### 4.1 Authentication Endpoints
 - `POST /api/v1/auth/register` — Creates a `CUSTOMER` user (`scrypt` password hash) and active session token (`201 Created`).
 - `POST /api/v1/auth/login` — Verifies credentials and issues a 24-hour DB-backed bearer session token (`200 OK`).
-- `GET /api/v1/auth/me` — Returns current authenticated `UserSummary`.
+- `GET /api/v1/auth/me` — Returns current authenticated `UserProfileResponse` (`CUSTOMER | OPERATOR | ADMIN`).
 - `POST /api/v1/auth/logout` — Revokes the active session token (`revoked_at = NOW()`).
 
-### 4.2 Payment Simulator Extension (`POST /api/v1/reservations/{id}/confirm`)
-Request body accepts `simulatedOutcome: "SUCCESS" | "FAILURE"` (`SUCCESS` default). Failed payments record a `FAILED` row in `payment_attempts`, preserve the active `HELD` reservation, and return HTTP `402`.
+### 4.2 Route-Based Search & PNR Booking Endpoints
+- `GET /api/v1/stations` & `GET /api/v1/classes` — Active station master directory and coach classes (`1A`, `2A`, `3A`, `SL`, `CC`, `2S`).
+- `GET /api/v1/trains/search?from=&to=&date=&travelClass=` — Dynamic origin-destination search over `train_run_stops`.
+- `GET /api/v1/train-runs/{train_run_id}/route` — Complete ordered station timetable for a train run.
+- `GET /api/v1/train-runs/{train_run_id}/availability?from=&to=&travelClass=&passengers=` — Segment-level coach/seat availability (`[from_stop_sequence, to_stop_sequence)`) and backend fare breakdown.
+- `POST /api/v1/bookings` (supports `Idempotency-Key`) — Places a 10-minute atomic PNR hold with `1..6` passengers.
+- `POST /api/v1/bookings/{pnr}/confirm` — Simulated payment confirmation (`SUCCESS | FAILURE`; `402` preserves hold, `410` rejects expired holds).
+- `GET /api/v1/bookings`, `GET /api/v1/bookings/{pnr}`, `POST /api/v1/bookings/{pnr}/cancel` — PNR retrieval and whole-PNR cancellation releasing segment allocations.
 
-### 4.3 Operations & Database Invariants (`OPERATOR` only)
-- `GET /api/v1/operations/overview` — Inventory counts, reservation counts, payment/outbox stats, live SQL invariant checks, and active/recent holds.
-- `POST /api/v1/operations/workers/expire` — Runs one batch of `FOR UPDATE SKIP LOCKED` hold expiry.
-- `POST /api/v1/operations/workers/outbox` — Flushes pending transactional outbox events.
-- `PATCH /api/v1/operations/seats/{trip_id}/{seat_id}/status` — Toggles an unoccupied seat between `AVAILABLE` and `DISABLED`.
-
-### 4.4 Concurrency Lab
-- `POST /api/v1/concurrency/simulate` — Executes live multi-threaded PostgreSQL contention experiments (`hot_seat`, `idempotency_storm`, `compare`) with selectable locking/isolation strategy (`select_for_update`, `conditional_update`, `serializable`).
+### 4.3 Admin Panel Endpoints (`ADMIN` Role Required)
+- `GET /api/v1/admin/dashboard` — Live counts for stations, trains, active routes, scheduled runs, coaches, seats, bookings, plus recent bookings.
+- `GET/POST/PUT/PATCH /api/v1/admin/stations*` — Manage railway stations and safe deactivation.
+- `GET/POST/PUT/PATCH /api/v1/admin/trains*` & `PUT /api/v1/admin/trains/{train_id}/service-days` — Manage trains and operating weekdays (`0..6`).
+- `GET/POST /api/v1/admin/routes` & `PUT /api/v1/admin/routes/{route_id}/stops` — Manage ordered route stops with contiguous stop sequences & increasing distances.
+- `GET /api/v1/admin/schedules`, `POST /api/v1/admin/schedules/generate`, `POST /api/v1/admin/schedules/{train_run_id}/cancel` — Generate or cancel dated `train_runs` with copied `train_run_stops` & `run_seats`.
+- `GET/POST/PUT /api/v1/admin/coaches*`, `GET/POST/PUT /api/v1/admin/coaches/{coach_id}/seats*` — Manage coaches & physical seats.
+- `GET /api/v1/admin/schedules/{train_run_id}/run-seats` & `PATCH /api/v1/admin/run-seats/{run_seat_id}/status` — Enable/disable physical run seats on a dated run for maintenance.
+- `GET /api/v1/admin/fares` & `PUT /api/v1/admin/fares/{fare_rule_id}` — Update class fare rules (preserving snapshots on historical bookings).
+- `GET /api/v1/admin/bookings*` & `POST /api/v1/admin/bookings/{pnr}/cancel` — Search/filter global PNRs and cancel active bookings.

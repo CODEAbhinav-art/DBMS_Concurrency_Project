@@ -17,6 +17,14 @@ from app.db.models.trip_seat import TripSeat
 from app.db.models.reservation import Reservation
 from app.services.auth_service import hash_password
 from app.services.pricing import calculate_pricing
+from app.services.seed_railway import seed_railway_master_and_runs
+from app.services.railway_pricing import calculate_route_fare
+from app.db.models.coach_class import CoachClass
+from app.db.models.train import Train, TrainRoute
+from app.db.models.train_run import RunSeat, TrainRun
+from app.db.models.booking import Booking, BookingPassenger, SeatAllocation
+from app.db.models.payment_attempt import PaymentAttempt
+from app.db.models.outbox import OutboxEvent
 
 # Berth classifications and surcharges matching frontend seatClassification.ts
 BERTH_CONFIG = {
@@ -32,7 +40,7 @@ BERTH_CONFIG = {
 def seed_database() -> None:
     session = SessionLocal()
     try:
-        print("🌱 Seeding SeatLock PostgreSQL Database...")
+        print("[SEED] Seeding SeatLock PostgreSQL Database...")
 
         # 1. Seed Users (with scrypt password hashes for dev sign-in)
         sample_users = [
@@ -42,6 +50,7 @@ def seed_database() -> None:
             {"full_name": "Rohan Verma", "email": "rohan.verma@example.com", "phone_number": "+91 98987 65432", "role": "CUSTOMER", "password_hash": hash_password("SeatLock@123")},
             {"full_name": "Ananya Iyer", "email": "ananya.iyer@example.com", "phone_number": "+91 97654 32109", "role": "CUSTOMER", "password_hash": hash_password("SeatLock@123")},
             {"full_name": "SeatLock Operator", "email": "operator@seatlock.dev", "phone_number": "+91 90000 00001", "role": "OPERATOR", "password_hash": hash_password("Operator@123")},
+            {"full_name": "SeatLock Admin", "email": "admin@seatlock.dev", "phone_number": "+91 90000 00002", "role": "ADMIN", "password_hash": hash_password("Admin@123")},
         ]
 
         users_by_email = {}
@@ -222,12 +231,118 @@ def seed_database() -> None:
                                     )
                                 )
 
+        # 4. Seed Route-Based Railway Master Data, Dated Runs & Sample Segment-Shared Bookings
+        railway_stats = seed_railway_master_and_runs(session)
+        print(
+            f"  + Railway network seeded: {railway_stats['stations']} stations, "
+            f"{railway_stats['classes']} classes, {railway_stats['trains']} trains, "
+            f"{railway_stats['runs']} dated runs"
+        )
+
+        # Seed illustrative adjacent non-overlapping CONFIRMED bookings on 12951 (2026-11-10) seat B1-1
+        train_12951 = session.execute(select(Train).where(Train.train_number == "12951")).scalar_one()
+        route_12951 = session.execute(select(TrainRoute).where(TrainRoute.train_id == train_12951.train_id)).scalar_one()
+        run_nov10 = session.execute(
+            select(TrainRun).where(TrainRun.route_id == route_12951.route_id, TrainRun.service_date == date(2026, 11, 10))
+        ).scalar_one()
+        class_2a = session.execute(select(CoachClass).where(CoachClass.class_code == "2A")).scalar_one()
+        b1_coach = session.execute(
+            select(Coach).where(Coach.train_id == train_12951.train_id, Coach.coach_code == "B1")
+        ).scalar_one()
+        seat_b1_1 = session.execute(
+            select(Seat).where(Seat.coach_id == b1_coach.id, Seat.seat_number == "1")
+        ).scalar_one()
+        run_seat_b1_1 = session.execute(
+            select(RunSeat).where(RunSeat.train_run_id == run_nov10.train_run_id, RunSeat.seat_id == seat_b1_1.id)
+        ).scalar_one()
+
+        demo_pnrs = [
+            ("PNR20260001", users_by_email["arjun@example.com"], 1, 3, 731, "Arjun Mehta", 28, "MALE", "LOWER"),
+            ("PNR20260002", users_by_email["priya.sharma@example.com"], 3, 6, 653, "Priya Sharma", 26, "FEMALE", "LOWER"),
+        ]
+        now_utc = datetime.now(timezone.utc)
+        for pnr_val, owner, f_seq, t_seq, dist_km, pax_name, age_val, gender_val, pref_val in demo_pnrs:
+            existing_b = session.execute(select(Booking).where(Booking.pnr == pnr_val)).scalar_one_or_none()
+            if existing_b:
+                continue
+            quote = calculate_route_fare(
+                session,
+                class_id=class_2a.class_id,
+                distance_km=dist_km,
+                passenger_count=1,
+                on_date=date(2026, 11, 10),
+            )
+            booking = Booking(
+                pnr=pnr_val,
+                user_id=owner.id,
+                train_run_id=run_nov10.train_run_id,
+                class_id=class_2a.class_id,
+                from_stop_sequence=f_seq,
+                to_stop_sequence=t_seq,
+                booking_status="CONFIRMED",
+                hold_expires_at=None,
+                confirmed_at=now_utc,
+                distance_km=quote.distance_km,
+                base_fare=quote.base_fare,
+                distance_charge=quote.distance_charge,
+                reservation_charge=quote.reservation_charge,
+                service_charge=quote.service_charge,
+                per_passenger_fare=quote.per_passenger_fare,
+                passenger_count=1,
+                total_amount=quote.total_amount,
+                currency="INR",
+            )
+            session.add(booking)
+            session.flush()
+            pax = BookingPassenger(
+                booking_id=booking.booking_id,
+                passenger_number=1,
+                passenger_name=pax_name,
+                age=age_val,
+                gender=gender_val,
+                berth_preference=pref_val,
+            )
+            session.add(pax)
+            session.flush()
+            session.add(
+                SeatAllocation(
+                    booking_id=booking.booking_id,
+                    passenger_id=pax.passenger_id,
+                    train_run_id=run_nov10.train_run_id,
+                    run_seat_id=run_seat_b1_1.run_seat_id,
+                    from_stop_sequence=f_seq,
+                    to_stop_sequence=t_seq,
+                    status="CONFIRMED",
+                    expires_at=None,
+                )
+            )
+            session.add(
+                PaymentAttempt(
+                    booking_id=booking.booking_id,
+                    amount=quote.total_amount,
+                    currency="INR",
+                    payment_method="UPI",
+                    status="SUCCEEDED",
+                    provider_reference=f"PAY-SEED-{pnr_val}",
+                )
+            )
+            session.add(
+                OutboxEvent(
+                    event_type="BOOKING_CONFIRMED",
+                    aggregate_id=pnr_val,
+                    payload={"pnr": pnr_val, "from_stop": f_seq, "to_stop": t_seq, "seat": "B1-1"},
+                    processing_status="PUBLISHED",
+                    processed_at=now_utc,
+                )
+            )
+            print(f"  + Seeded segment-sharing booking {pnr_val}: B1-1 [{f_seq},{t_seq})")
+
         session.commit()
-        print("✅ Deterministic seed completed successfully!")
+        print("[OK] Deterministic seed completed successfully!")
 
     except Exception as exc:
         session.rollback()
-        print(f"❌ Error during seed: {exc}")
+        print(f"[ERR] Error during seed: {exc}")
         raise
     finally:
         session.close()

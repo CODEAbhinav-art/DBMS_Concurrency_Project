@@ -7,6 +7,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.db.base import Base
 
 if TYPE_CHECKING:
+    from app.db.models.booking import Booking
     from app.db.models.reservation import Reservation
     from app.db.models.idempotency import IdempotencyRecord
     from app.db.models.user_session import UserSession
@@ -53,9 +54,12 @@ class User(Base):
     sessions: Mapped[List["UserSession"]] = relationship(
         "UserSession", back_populates="user", cascade="all, delete-orphan"
     )
+    bookings: Mapped[List["Booking"]] = relationship(
+        "Booking", back_populates="user"
+    )
 
     __table_args__ = (
-        CheckConstraint("role IN ('CUSTOMER', 'OPERATOR')", name="ck_user_role"),
+        CheckConstraint("role IN ('CUSTOMER', 'OPERATOR', 'ADMIN')", name="ck_user_role"),
     )
 
     def __repr__(self) -> str:

@@ -19,7 +19,7 @@ class UserProfileResponse(BaseModel):
     fullName: str
     email: str
     phoneNumber: Optional[str] = None
-    role: Literal["CUSTOMER", "OPERATOR"]
+    role: Literal["CUSTOMER", "OPERATOR", "ADMIN"]
 
 
 class AuthSessionResponse(BaseModel):

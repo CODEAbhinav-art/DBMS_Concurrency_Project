@@ -33,7 +33,9 @@ TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=test_
 
 @pytest.fixture(scope="session", autouse=True)
 def setup_test_database():
-    """Ensure all tables exist on the test database before tests execute."""
+    """Ensure btree_gist extension and all tables exist on the test database before tests execute."""
+    with test_engine.begin() as conn:
+        conn.execute(text("CREATE EXTENSION IF NOT EXISTS btree_gist"))
     Base.metadata.create_all(bind=test_engine)
     yield
     # Tables can remain for inspection or be dropped if required
@@ -122,6 +124,36 @@ def operator_headers(db: Session, operator_user: User) -> dict[str, str]:
     db.add(
         UserSession(
             user_id=operator_user.id,
+            token_hash=hash_token(raw_token),
+            expires_at=datetime.now(timezone.utc) + timedelta(hours=24),
+        )
+    )
+    db.flush()
+    return {"Authorization": f"Bearer {raw_token}"}
+
+
+@pytest.fixture
+def admin_user(db: Session) -> User:
+    user = User(
+        full_name="Test Admin",
+        email=f"admin-{uuid.uuid4().hex[:8]}@seatlock.dev",
+        phone_number="+91 90000 00002",
+        password_hash=hash_password("Admin@123"),
+        role="ADMIN",
+    )
+    db.add(user)
+    db.flush()
+    return user
+
+
+@pytest.fixture
+def admin_headers(db: Session, admin_user: User) -> dict[str, str]:
+    from datetime import timedelta
+    import secrets
+    raw_token = secrets.token_urlsafe(32)
+    db.add(
+        UserSession(
+            user_id=admin_user.id,
             token_hash=hash_token(raw_token),
             expires_at=datetime.now(timezone.utc) + timedelta(hours=24),
         )

@@ -3,7 +3,7 @@ import { useAuth } from '../../context/AuthContext';
 import { Badge } from '../ui/Badge';
 import { Button } from '../ui/Button';
 
-export type NavTab = 'booking' | 'reservations' | 'operations' | 'simulation';
+export type NavTab = 'booking' | 'reservations' | 'admin';
 
 interface TopNavProps {
   activeTab: NavTab;
@@ -92,7 +92,7 @@ export const TopNav: React.FC<TopNavProps> = ({ activeTab, onTabChange }) => {
             transition: 'background var(--duration-fast), color var(--duration-fast)',
           }}
         >
-          Book a seat
+          Search Trains
         </button>
 
         <button
@@ -111,46 +111,29 @@ export const TopNav: React.FC<TopNavProps> = ({ activeTab, onTabChange }) => {
             transition: 'background var(--duration-fast), color var(--duration-fast)',
           }}
         >
-          My reservations
+          My Bookings
         </button>
 
-        <button
-          onClick={() => onTabChange('operations')}
-          style={{
-            background: activeTab === 'operations' ? 'var(--color-accent-primary-subtle)' : 'transparent',
-            color: activeTab === 'operations' ? 'var(--color-accent-primary)' : 'var(--color-text-secondary)',
-            fontWeight: activeTab === 'operations' ? 'var(--weight-semibold)' : 'var(--weight-medium)',
-            fontSize: 'var(--text-sm)',
-            border: 'none',
-            borderRadius: 'var(--radius-lg)',
-            padding: 'var(--space-2) var(--space-3)',
-            cursor: 'pointer',
-            whiteSpace: 'nowrap',
-            flexShrink: 0,
-            transition: 'background var(--duration-fast), color var(--duration-fast)',
-          }}
-        >
-          Operations
-        </button>
-
-        <button
-          onClick={() => onTabChange('simulation')}
-          style={{
-            background: activeTab === 'simulation' ? 'var(--color-accent-primary-subtle)' : 'transparent',
-            color: activeTab === 'simulation' ? 'var(--color-accent-primary)' : 'var(--color-text-secondary)',
-            fontWeight: activeTab === 'simulation' ? 'var(--weight-semibold)' : 'var(--weight-medium)',
-            fontSize: 'var(--text-sm)',
-            border: 'none',
-            borderRadius: 'var(--radius-lg)',
-            padding: 'var(--space-2) var(--space-3)',
-            cursor: 'pointer',
-            whiteSpace: 'nowrap',
-            flexShrink: 0,
-            transition: 'background var(--duration-fast), color var(--duration-fast)',
-          }}
-        >
-          Concurrency lab
-        </button>
+        {user?.role === 'ADMIN' && (
+          <button
+            onClick={() => onTabChange('admin')}
+            style={{
+              background: activeTab === 'admin' ? 'var(--color-accent-primary-subtle)' : 'transparent',
+              color: activeTab === 'admin' ? 'var(--color-accent-primary)' : 'var(--color-text-secondary)',
+              fontWeight: activeTab === 'admin' ? 'var(--weight-semibold)' : 'var(--weight-medium)',
+              fontSize: 'var(--text-sm)',
+              border: 'none',
+              borderRadius: 'var(--radius-lg)',
+              padding: 'var(--space-2) var(--space-3)',
+              cursor: 'pointer',
+              whiteSpace: 'nowrap',
+              flexShrink: 0,
+              transition: 'background var(--duration-fast), color var(--duration-fast)',
+            }}
+          >
+            Admin
+          </button>
+        )}
       </nav>
 
       {/* Auth user controls */}
@@ -189,6 +172,7 @@ export const TopNav: React.FC<TopNavProps> = ({ activeTab, onTabChange }) => {
                 {getInitials(user.fullName)}
               </div>
               <span className="user-chip-name">{user.fullName}</span>
+              {user.role === 'ADMIN' && <Badge variant="confirmed">ADMIN</Badge>}
               {user.role === 'OPERATOR' && <Badge variant="held">OPERATOR</Badge>}
             </div>
             <Button variant="ghost" size="sm" onClick={() => signOut()}>

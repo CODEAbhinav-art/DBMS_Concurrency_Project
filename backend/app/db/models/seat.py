@@ -10,6 +10,7 @@ if TYPE_CHECKING:
     from app.db.models.coach import Coach
     from app.db.models.trip_seat import TripSeat
     from app.db.models.reservation import Reservation
+    from app.db.models.train_run import RunSeat
 
 
 class Seat(Base):
@@ -30,6 +31,8 @@ class Seat(Base):
     row_number: Mapped[int] = mapped_column(Integer, nullable=False)
     column_code: Mapped[str] = mapped_column(String(5), nullable=False)
     berth_classification: Mapped[str] = mapped_column(String(20), nullable=False)
+    berth_type: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    position: Mapped[str | None] = mapped_column(String(20), nullable=True)
 
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
@@ -44,6 +47,9 @@ class Seat(Base):
     )
     reservations: Mapped[List["Reservation"]] = relationship(
         "Reservation", back_populates="seat"
+    )
+    run_seats: Mapped[List["RunSeat"]] = relationship(
+        "RunSeat", back_populates="seat", cascade="all, delete-orphan"
     )
 
     __table_args__ = (

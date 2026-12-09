@@ -1,4 +1,4 @@
-# SeatLock — Concurrency-Safe Railway Seat Allocation & Reservation Platform
+# SeatLock — Route-Based Railway Reservation & Segment Allocation Platform
 
 **Team:** Abhinav Mishra (`24AI004`) & Aman Sharma (`24AI010`)  
 **Course:** Database Management Systems (DBMS) Project  
@@ -6,132 +6,74 @@
 ---
 
 ## 1. Project Overview
-SeatLock is a concurrency-safe railway reservation and seat allocation system designed around **PostgreSQL 17.4** as the single authoritative source of truth. Rather than relying on application-level checks alone, SeatLock guarantees zero double-bookings under simultaneous contention using ACID transactions, pessimistic row locking (`SELECT ... FOR UPDATE`), canonical lock ordering, a PostgreSQL partial unique index (`uq_active_trip_seat`), and composite foreign keys (`fk_reservations_trip_seat_inventory`).
 
-## 2. Features
-- **Authentication & Role-Based Access Control (RBAC):** PostgreSQL-backed registration, login, and logout (`users` with `scrypt` password hashing + `user_sessions` storing SHA-256 bearer tokens), per-user reservation ownership checks, and `OPERATOR` role gating on `/operations/*`.
-- **Trip Search & Coach Layout:** Exact station (`NDLS`, `NZM`, `MMCT`, `CSMT`) and city-group (`ALL_DEL`, `ALL_BOM`) filtering; real-time 48-seat (`2A`) and 24-seat (`1A`) coach grids.
-- **Concurrency-Safe 10-Minute Seat Holds:** Atomic inventory claim (`trip_seats`) paired with `reservations` insertion.
-- **Scoped Idempotency:** `Idempotency-Key` scoped per `(user_id, idempotency_key)` with SHA-256 request body hashing and JSONB response replay (`422` on payload mismatch).
-- **Local Payment Simulator:** Supports simulated card/UPI `SUCCESS` and `FAILURE` outcomes (`payment_attempts` audit log); failed payments return HTTP `402` and keep the hold active; late payments after expiry return HTTP `410` and never resurrect an expired hold.
-- **Hold Expiry & Transactional Outbox Workers:** Batched `SKIP LOCKED` background workers (`app.workers.expiry_worker` and `app.workers.outbox_worker`) plus lazy expiration on hold/confirm.
-- **My Reservations & Browser Recovery:** View booking history across passengers or lookup by reference (`SL-...`), confirm/fail payment, release active holds, and recover active holds seamlessly across browser refreshes.
-- **Operations & Invariants Dashboard:** Live PostgreSQL inventory/reservation/payment/outbox ledger, real-time SQL invariant checks, manual expiry/outbox worker triggers, and seat maintenance toggle (`DISABLED` / `AVAILABLE`).
-- **Interactive Concurrency Lab:** Launch live multi-threaded PostgreSQL contention races (`hot_seat`, `idempotency_storm`, and 3-strategy comparisons) directly from the browser with measured latency percentiles and invariant verification.
-- **Comparative Concurrency Benchmark Suite:** Reproducible CLI comparison of `SELECT FOR UPDATE`, `Conditional Atomic UPDATE`, and `SERIALIZABLE + Retry` across 4 contention scenarios with raw CSV/JSON outputs and SVG charts.
+SeatLock is a concurrency-safe, route-based railway reservation system inspired by **IRCTC**, backed by **PostgreSQL 17.4** (`btree_gist`). Instead of storing static trip copies for every station pair or locking an entire seat globally for the whole journey, SeatLock models ordered train routes, dated train runs, multi-passenger PNRs, and **half-open segment intervals `[from_stop_sequence, to_stop_sequence)`** so multiple passengers can legally share the same physical berth on non-overlapping legs while overlapping segments are strictly rejected at both the transaction and database constraint levels.
 
-## 3. Architecture
-```
-Browser (React 19 + TypeScript + TanStack Query, :5173)
-   └── Vite /api proxy ──> FastAPI (:8000, /api/v1)
-                              ├── trips_service.py (read queries + IST formatting)
-                              ├── reservation_service.py (FOR UPDATE + lazy expiry)
-                              ├── payment_simulator.py (local payment outcomes)
-                              ├── idempotency.py (SHA-256 + JSONB replay)
-                              └── pricing.py (Decimal single source of truth)
-                                    │
-                                    ▼
-                        PostgreSQL 17.4 (:5433)
-                 (seatlock_dev / seatlock_test)
-```
-See [`docs/architecture.md`](docs/architecture.md) and [`docs/database_design.md`](docs/database_design.md) for full details.
+---
 
-## 4. Technology Stack
-- **Frontend:** React `^19.3.1`, TypeScript `~7.0.2`, Vite `^8.3.6`, TanStack Query `^5.107.1`, Node.js `v22.17.0`.
-- **Backend:** Python `3.13.5`, FastAPI `0.162.2`, SQLAlchemy `2.1.8`, Alembic `1.20.1`, Psycopg `3.3.8`, Pydantic `2.14.3`, Pytest `9.2.0`.
-- **Database:** PostgreSQL `17.4` (local Windows cluster in `backend/.pgdata/` on port `5433`; Docker Compose also provided).
+## 2. Core Features
 
-## 5. Database Setup
-Start the local PostgreSQL 17 cluster (Windows PowerShell):
-```powershell
-& "C:\Program Files\PostgreSQL\17\bin\postgres.exe" -D "D:\DBMS_Project\backend\.pgdata"
-```
-Ensure databases `seatlock_dev` and `seatlock_test` exist on `127.0.0.1:5433`.
+- **Dynamic Station-to-Station Search:** Search any valid `(from, to, journey_date)` pair across ordered `train_run_stops`, including overnight trains filtered by boarding timestamp in `Asia/Kolkata`.
+- **Complete Route & Stop Inspector:** Inspect every intermediate station with arrival/departure IST times, Day 1/Day 2 indicators, and cumulative distance (`km`).
+- **Segment-Level Seat Availability (`[from, to)`):** Evaluates `existing.from_stop_sequence < requested.to_stop_sequence AND requested.from_stop_sequence < existing.to_stop_sequence` dynamically across `1A`, `2A`, `3A`, `SL`, `CC`, and `2S`.
+- **PostgreSQL `btree_gist` Overlap Protection:** `excl_seat_allocation_no_overlap` GiST exclusion constraint + 5 composite foreign keys on `seat_allocations`, paired with deterministic `run_seat_id ASC` `SELECT ... FOR UPDATE` row locking.
+- **Multi-Passenger Atomic PNR Bookings:** Supports 1–6 passengers with manual seat selection or automatic berth-preference assignment (all-or-nothing rollback), backend distance-based fare calculation (`fare_rules`), 10-minute holds, and `Idempotency-Key` replay.
+- **Payment Simulator, Expiry & Cancellation:** Simulated `SUCCESS`/`FAILURE` outcomes (`402` preserves hold, `410` prevents resurrecting expired holds), `FOR UPDATE SKIP LOCKED` expiry & outbox workers, and whole-PNR cancellation releasing segment allocations cleanly.
+- **Admin Management Panel (`ADMIN` role):** Dedicated sidebar interface to manage `stations`, `trains` & weekday `train_service_days`, ordered `train_routes` & `route_stops`, dated `train_runs` schedule generation/cancellation, `coaches` & `seats` (including dated `run_seats` maintenance), `fare_rules`, and global PNR `bookings`.
+- **Authentication & RBAC:** PostgreSQL `scrypt` password hashes + SHA-256 `user_sessions` (`CUSTOMER`, `OPERATOR`, `ADMIN`).
 
-*(Optional Docker alternative: `cd backend; docker compose up --build` if Docker Desktop is installed.)*
+---
 
-## 6. Environment Variables
-Copy `backend/.env.example` to `backend/.env` and fill in your PostgreSQL credentials:
-- `ENVIRONMENT=development`
-- `POSTGRES_SERVER=127.0.0.1`
-- `POSTGRES_PORT=5433`
-- `POSTGRES_USER=<POSTGRES_USER>`
-- `POSTGRES_PASSWORD=<POSTGRES_PASSWORD>`
-- `POSTGRES_DB=seatlock_dev`
-- `DATABASE_URL=postgresql+psycopg://<POSTGRES_USER>:<POSTGRES_PASSWORD>@127.0.0.1:5433/seatlock_dev`
-- `TEST_DATABASE_URL=postgresql+psycopg://<POSTGRES_USER>:<POSTGRES_PASSWORD>@127.0.0.1:5433/seatlock_test`
-- `ENABLE_BACKGROUND_WORKERS=true` (runs background expiry/outbox loops every 5s inside FastAPI lifespan; guarded off during `pytest`)
+## 3. Setup, Migration & Running
 
-Frontend (`frontend/.env`):
-- `VITE_USE_MOCK_DATA=false`
-- `VITE_API_BASE_URL=/api/v1`
+### Database & Environment
+1. Start local PostgreSQL 17 cluster:
+   ```powershell
+   & "C:\Program Files\PostgreSQL\17\bin\postgres.exe" -D "D:\DBMS_Project\backend\.pgdata"
+   ```
+2. Configure `backend/.env` (copy `backend/.env.example`) and `frontend/.env` (`VITE_USE_MOCK_DATA=false`).
 
-## 7. Migration Instructions
+### Migrate & Seed
 ```powershell
 cd D:\DBMS_Project\backend
 & "D:\DBMS_Project\backend\.venv\Scripts\alembic.exe" upgrade head
-```
-
-## 8. Seed Instructions
-```powershell
-cd D:\DBMS_Project\backend
 & "D:\DBMS_Project\backend\.venv\Scripts\python.exe" scripts\seed.py
 ```
 
-## 9. Backend Execution
+### Run Backend & Frontend
 ```powershell
+# Backend (FastAPI on :8000)
 cd D:\DBMS_Project\backend
-& "D:\DBMS_Project\backend\.venv\Scripts\uvicorn.exe" app.main:app --host 127.0.0.1 --port 8000 --reload
-```
-Optional standalone workers (single batch or continuous loop):
-```powershell
-& "D:\DBMS_Project\backend\.venv\Scripts\python.exe" -m app.workers.expiry_worker --once
-& "D:\DBMS_Project\backend\.venv\Scripts\python.exe" -m app.workers.outbox_worker --once
-```
+& "D:\DBMS_Project\backend\.venv\Scripts\uvicorn.exe" app.main:app --host 127.0.0.1 --port 8000
 
-## 10. Frontend Execution
-```powershell
+# Frontend (Vite on :5173)
 cd D:\DBMS_Project\frontend
-npm install
 npm run dev -- --host 0.0.0.0
 ```
-Open `http://localhost:5173`. Note: default seeded travel date is `2026-11-10` (Trains `12951` and `12953`).
+Open `http://localhost:5173`. Default seeded travel dates include `2026-11-10`, `2026-11-11`, `2026-11-12` (e.g., `NDLS → RTM`, `RTM → MMCT`, `KOTA → BRC`) and current dates.
 
-## 11. Test Execution
-Run all 47 backend tests (auth/RBAC, models, constraints, APIs, payment simulator, workers, operations, concurrency lab, 50-thread concurrency, synchronized races) against `seatlock_test`:
-```powershell
-cd D:\DBMS_Project\backend
-& "D:\DBMS_Project\backend\.venv\Scripts\pytest.exe" -v
-```
-Run frontend TypeScript check and production build:
-```powershell
-cd D:\DBMS_Project\frontend
-npm run build
-```
-Run database invariant verification script against `seatlock_dev`:
-```powershell
-cd D:\DBMS_Project\backend
-& "D:\DBMS_Project\backend\.venv\Scripts\python.exe" scripts\verify_invariants.py
-```
+**Seeded Development Accounts:**
+- Customer: `arjun@example.com` / `SeatLock@123` (or `priya.sharma@example.com`)
+- Admin: `admin@seatlock.dev` / `Admin@123`
+- Operator: `operator@seatlock.dev` / `Operator@123`
 
-## 12. SQL Script Execution
-Standalone SQL scripts in [`sql/`](sql/) can be executed directly against PostgreSQL using `psql`:
-```powershell
-psql -h 127.0.0.1 -p 5433 -U <POSTGRES_USER> -d <target_db> -v ON_ERROR_STOP=1 -f sql\01_schema.sql
-psql -h 127.0.0.1 -p 5433 -U <POSTGRES_USER> -d <target_db> -v ON_ERROR_STOP=1 -f sql\02_seed.sql
-psql -h 127.0.0.1 -p 5433 -U <POSTGRES_USER> -d <target_db> -v ON_ERROR_STOP=1 -e -f sql\03_queries.sql
-```
-Captured output from an actual `psql` execution is archived in [`sql/sample_outputs.txt`](sql/sample_outputs.txt).
+---
 
-## 13. Benchmark Reproduction
-```powershell
-cd D:\DBMS_Project
-& "D:\DBMS_Project\backend\.venv\Scripts\python.exe" benchmarks\run_benchmark.py
-& "D:\DBMS_Project\backend\.venv\Scripts\python.exe" benchmarks\analyze_results.py
-```
-Outputs are written to `benchmarks/results/` (`raw_trials.csv`, `summary.csv`, `summary.json`), `benchmarks/charts/*.svg`, and [`docs/benchmark_report.md`](docs/benchmark_report.md).
+## 4. Verification Commands
 
-## 14. Known Limitations
-- **On-Read Expiry:** `GET /api/v1/trips/{id}/seats` reads current `trip_seats` without mutating expired holds; abandoned holds are transitioned automatically every 5s by the background expiry worker or lazily upon hold/confirm.
-- **Ticket Receipt Printing:** Confirmation receipt supports browser print/save (`window.print()`); server-side PDF rendering is omitted to stay within scope.
-- **No External Brokers:** Outbox events dispatch locally via `app.workers.outbox_worker` structured logging; no Kafka/Redis/payment gateway is used.
+- **Backend PostgreSQL Tests:** `cd D:\DBMS_Project\backend; & "D:\DBMS_Project\backend\.venv\Scripts\pytest.exe" -v`
+- **Frontend Type-Check & Build:** `cd D:\DBMS_Project\frontend; npm run build`
+- **Database Invariant Check:** `cd D:\DBMS_Project\backend; & "D:\DBMS_Project\backend\.venv\Scripts\python.exe" scripts\verify_invariants.py`
+- **Standalone SQL Scripts:** Execute [`sql/01_schema.sql`](sql/01_schema.sql), [`sql/02_seed.sql`](sql/02_seed.sql), and [`sql/03_queries.sql`](sql/03_queries.sql) via `psql` (sample output in [`sql/sample_outputs.txt`](sql/sample_outputs.txt)).
+- **Comparative Benchmarks:** `cd D:\DBMS_Project; & "D:\DBMS_Project\backend\.venv\Scripts\python.exe" benchmarks\run_benchmark.py; & "D:\DBMS_Project\backend\.venv\Scripts\python.exe" benchmarks\analyze_results.py`
+
+---
+
+## 5. Architecture & Documentation
+
+- [`docs/architecture.md`](docs/architecture.md)
+- [`docs/database_design.md`](docs/database_design.md)
+- [`docs/booking_lifecycle.md`](docs/booking_lifecycle.md)
+- [`docs/decisions.md`](docs/decisions.md)
+- [`docs/PROJECT_HANDOFF.md`](docs/PROJECT_HANDOFF.md)
+- [`docs/benchmark_report.md`](docs/benchmark_report.md)

@@ -1,32 +1,40 @@
-import React, { useState } from 'react';
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { queryKeys } from '../../api/queryKeys';
-import { fetchTrips, fetchCoachesByTrip, fetchSeatsByCoach, type TripSearchParams } from '../../api/trips';
+import React, { useEffect, useRef, useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  createReservationHold,
-  confirmReservation,
-  cancelReservationHold,
-  fetchReservationById,
-} from '../../api/reservations';
-import { useAuth } from '../../context/AuthContext';
+  cancelBooking,
+  confirmBookingHold,
+  createBookingHold,
+  fetchBookingByPnr,
+  fetchCoachClasses,
+  fetchRunAvailability,
+  fetchStations,
+  searchTrains,
+  type JourneySearchParams,
+} from '../../api/railway';
+import { queryKeys } from '../../api/queryKeys';
 import { getStoredAuthToken } from '../../api/client';
-import type { Trip, Coach, Seat, Reservation, ReservationHoldResponse } from '../../types';
-import { TripSearchForm } from './TripSearchForm';
-import { TripCard } from './TripCard';
-import { CoachSelector } from './CoachSelector';
-import { SeatLegend } from './SeatLegend';
-import { SeatGrid } from './SeatGrid';
+import { useAuth } from '../../context/AuthContext';
+import type {
+  BookingDetail,
+  PassengerDraft,
+  SegmentSeatItem,
+  TrainSearchResultItem,
+} from '../../types/railway';
+import { JourneySearchForm } from './JourneySearchForm';
+import { TrainResultsCard } from './TrainResultsCard';
+import { SegmentSeatGrid } from './SegmentSeatGrid';
+import { PassengerListEditor } from './PassengerListEditor';
 import { BookingSummaryPanel } from './BookingSummaryPanel';
 import { BookingConfirmation } from './BookingConfirmation';
+import { SeatLegend } from './SeatLegend';
 import { ErrorMessage } from '../../components/ui/ErrorMessage';
 import { Skeleton } from '../../components/ui/Skeleton';
 import { Button } from '../../components/ui/Button';
 
-const ACTIVE_HOLD_STORAGE_KEY = 'seatlock_active_hold_ref';
-const USE_MOCKS = import.meta.env.VITE_USE_MOCK_DATA !== 'false';
+const ACTIVE_PNR_KEY = 'seatlock_active_pnr';
 
-function getStoredHoldKey(tripId: string, seatId: string): string {
-  const storageKey = `seatlock_hold_idemp_${tripId}_${seatId}`;
+function getStoredBookingIdempKey(scope: string): string {
+  const storageKey = `seatlock_pnr_idemp_${scope}`;
   try {
     const existing = window.sessionStorage.getItem(storageKey);
     if (existing) return existing;
@@ -38,11 +46,11 @@ function getStoredHoldKey(tripId: string, seatId: string): string {
   }
 }
 
-function clearStoredHoldKey(tripId: string, seatId: string): void {
+function clearStoredBookingIdempKey(scope: string): void {
   try {
-    window.sessionStorage.removeItem(`seatlock_hold_idemp_${tripId}_${seatId}`);
+    window.sessionStorage.removeItem(`seatlock_pnr_idemp_${scope}`);
   } catch {
-    // Ignore storage access errors
+    // ignore
   }
 }
 
@@ -56,561 +64,518 @@ export const BookingPage: React.FC<BookingPageProps> = ({
   const queryClient = useQueryClient();
   const { user, openAuthModal } = useAuth();
 
-  // Search filter state
-  const [searchParams, setSearchParams] = useState<TripSearchParams>({
-    origin: 'NDLS',
-    destination: 'MMCT',
+  const [searchParams, setSearchParams] = useState<JourneySearchParams>({
+    from: 'NDLS',
+    to: 'MMCT',
     date: '2026-11-10',
-    travelClass: '2A',
+    travelClass: 'ALL',
   });
 
-  // Selected trip & coach
-  const [selectedTrip, setSelectedTrip] = useState<Trip | null>(null);
-  const [selectedCoach, setSelectedCoach] = useState<Coach | null>(null);
+  const [selectedTrain, setSelectedTrain] = useState<TrainSearchResultItem | null>(null);
+  const [selectedClassCode, setSelectedClassCode] = useState<string | null>(null);
+  const [selectedCoachCode, setSelectedCoachCode] = useState<string | null>(null);
 
-  // Selected seat & active reservation hold
-  const [selectedSeat, setSelectedSeat] = useState<Seat | null>(null);
-  const [activeHold, setActiveHold] = useState<ReservationHoldResponse | null>(null);
-  const [confirmedReservation, setConfirmedReservation] = useState<Reservation | null>(null);
+  const [assignmentMode, setAssignmentMode] = useState<'AUTO' | 'MANUAL'>('MANUAL');
+  const [selectedSeats, setSelectedSeats] = useState<SegmentSeatItem[]>([]);
+  const [passengers, setPassengers] = useState<PassengerDraft[]>([
+    { fullName: '', age: 28, gender: 'MALE', berthPreference: 'LOWER' },
+  ]);
 
-  // Payment simulator options
-  const [paymentMethod, setPaymentMethod] = useState<string>('SIMULATED_CARD');
+  const [activeBooking, setActiveBooking] = useState<BookingDetail | null>(null);
+  const [confirmedBooking, setConfirmedBooking] = useState<BookingDetail | null>(null);
+
+  const [paymentMethod, setPaymentMethod] = useState<string>('UPI');
   const [paymentOutcome, setPaymentOutcome] = useState<'SUCCESS' | 'FAILURE'>('SUCCESS');
-
-  // Action error message
   const [actionError, setActionError] = useState<string | null>(null);
-  const holdKey = React.useRef<{ seatId: string; key: string } | null>(null);
-  const restoredHoldChecked = React.useRef<boolean>(false);
+  const restoredChecked = useRef(false);
+  const idempScopeRef = useRef<string>('');
 
-  // Clear active hold UI if user signs out
-  React.useEffect(() => {
+  // Populate initial passenger name from authenticated profile if empty
+  useEffect(() => {
+    if (user && passengers.length === 1 && !passengers[0].fullName.trim()) {
+      setPassengers((prev) => [{ ...prev[0], fullName: user.fullName }]);
+    }
     if (!user) {
-      setActiveHold(null);
-      setConfirmedReservation(null);
-      restoredHoldChecked.current = false;
+      setActiveBooking(null);
+      setConfirmedBooking(null);
+      restoredChecked.current = false;
     }
   }, [user]);
 
-  // Restore any active hold across browser refresh when running against live PostgreSQL and signed in
-  React.useEffect(() => {
-    if (USE_MOCKS || restoredHoldChecked.current) return;
-    if (!getStoredAuthToken() || !user) return;
-    restoredHoldChecked.current = true;
+  // Recover active PNR hold on page refresh
+  useEffect(() => {
+    if (!user || !getStoredAuthToken() || restoredChecked.current) return;
+    restoredChecked.current = true;
 
-    let savedRef: string | null = null;
+    let savedPnr: string | null = null;
     try {
-      savedRef = window.localStorage.getItem(ACTIVE_HOLD_STORAGE_KEY);
+      savedPnr = window.localStorage.getItem(ACTIVE_PNR_KEY);
     } catch {
-      return;
+      savedPnr = null;
     }
-    if (!savedRef) return;
+    if (!savedPnr) return;
 
-    fetchReservationById(savedRef)
-      .then((res) => {
-        const expMs = res.heldExpiresAt ? new Date(res.heldExpiresAt).getTime() : 0;
-        if (res.status === 'HELD' && expMs > Date.now()) {
-          setSelectedTrip(res.trip);
-          setActiveHold({
-            reservationId: res.reservationId,
-            tripId: res.trip.id,
-            seatId: '',
-            seatNumber: res.seatNumber,
-            coachCode: res.coachCode,
-            seatPosition: res.seatPosition,
-            passenger: res.passenger,
-            status: 'HELD',
-            holdExpiresAt: res.heldExpiresAt!,
-            totalFare: res.fareBreakdown.total,
-            currency: res.trip.currency,
-          });
+    fetchBookingByPnr(savedPnr)
+      .then((bk) => {
+        if (bk.bookingStatus === 'HELD') {
+          setActiveBooking(bk);
+          setSelectedClassCode(bk.classCode);
         } else {
-          try {
-            window.localStorage.removeItem(ACTIVE_HOLD_STORAGE_KEY);
-          } catch {
-            // Ignore
-          }
-          if (res.status === 'EXPIRED' || (res.status === 'HELD' && expMs <= Date.now())) {
-            setActionError(`Your previous hold (${res.reservationId}) expired and is no longer active.`);
-          }
+          window.localStorage.removeItem(ACTIVE_PNR_KEY);
         }
       })
       .catch(() => {
         try {
-          window.localStorage.removeItem(ACTIVE_HOLD_STORAGE_KEY);
+          window.localStorage.removeItem(ACTIVE_PNR_KEY);
         } catch {
-          // Ignore
+          // ignore
         }
       });
   }, [user]);
 
-  // 1. Fetch available trips
+  const { data: stations = [] } = useQuery({
+    queryKey: queryKeys.stations,
+    queryFn: fetchStations,
+  });
+
+  const { data: classes = [] } = useQuery({
+    queryKey: queryKeys.classes,
+    queryFn: fetchCoachClasses,
+  });
+
   const {
-    data: trips = [],
-    isLoading: isTripsLoading,
-    isError: isTripsError,
-    error: tripsError,
-    refetch: refetchTrips,
+    data: trainResults = [],
+    isLoading: isSearching,
+    isError: isSearchError,
+    refetch: refetchSearch,
   } = useQuery({
-    queryKey: queryKeys.trips.list(searchParams),
-    queryFn: () => fetchTrips(searchParams),
+    queryKey: queryKeys.trainSearch(searchParams),
+    queryFn: () => searchTrains(searchParams),
   });
 
-  // Auto-select first trip when loaded if current selection is not in the list
-  React.useEffect(() => {
-    if (trips.length > 0) {
-      if (!selectedTrip || !trips.some((t) => t.id === selectedTrip.id)) {
-        if (!activeHold) {
-          setSelectedTrip(trips[0]);
-          setSelectedCoach(null);
-          setSelectedSeat(null);
-        }
-      }
-    } else if (!activeHold) {
-      setSelectedTrip(null);
-      setSelectedCoach(null);
-      setSelectedSeat(null);
-    }
-  }, [trips, selectedTrip, activeHold]);
-
-  // 2. Fetch coaches for selected trip
-  const {
-    data: coaches = [],
-    isLoading: isCoachesLoading,
-  } = useQuery({
-    queryKey: queryKeys.trips.coaches(selectedTrip?.id || ''),
-    queryFn: () => (selectedTrip ? fetchCoachesByTrip(selectedTrip.id) : Promise.resolve([])),
-    enabled: Boolean(selectedTrip),
-  });
-
-  // Auto-select coach matching activeHold or B2 or first coach
-  React.useEffect(() => {
-    if (coaches.length > 0 && !selectedCoach) {
-      const target = activeHold
-        ? coaches.find((c) => c.code === activeHold.coachCode)
-        : coaches.find((c) => c.code === 'B2');
-      setSelectedCoach(target || coaches[0]);
-    }
-  }, [coaches, selectedCoach, activeHold]);
-
-  // 3. Fetch seats for the active coach
-  const {
-    data: seats = [],
-    isLoading: isSeatsLoading,
-    isError: isSeatsError,
-    refetch: refetchSeats,
-  } = useQuery({
-    queryKey: queryKeys.trips.seats(selectedTrip?.id || '', selectedCoach?.id),
-    queryFn: () => {
-      if (!selectedTrip || !selectedCoach) return Promise.resolve([]);
-      return fetchSeatsByCoach(selectedTrip.id, selectedCoach.id, selectedCoach.code);
-    },
-    enabled: Boolean(selectedTrip && selectedCoach),
-  });
-
-  // Sync selectedSeat object and seatId when activeHold is restored across browser refresh
-  React.useEffect(() => {
-    if (activeHold && !activeHold.seatId && seats.length > 0) {
-      const match = seats.find(
-        (s) => s.seatNumber === activeHold.seatNumber && s.coachCode === activeHold.coachCode
-      );
-      if (match) {
-        setSelectedSeat(match);
-        setActiveHold((prev) => (prev ? { ...prev, seatId: match.id } : null));
-      }
-    }
-  }, [activeHold, seats]);
-
-  const invalidateInventoryQueries = React.useCallback(() => {
-    queryClient.invalidateQueries({ queryKey: queryKeys.trips.all });
-    queryClient.invalidateQueries({ queryKey: ['my-reservations'] });
-    if (selectedTrip) {
-      queryClient.invalidateQueries({ queryKey: queryKeys.trips.coaches(selectedTrip.id) });
-      queryClient.invalidateQueries({ queryKey: queryKeys.trips.seats(selectedTrip.id, selectedCoach?.id) });
-    }
-  }, [queryClient, selectedTrip, selectedCoach]);
-
-  // 4. Hold Mutation
-  const holdMutation = useMutation({
-    mutationFn: (seat: Seat) => {
-      setActionError(null);
-      if (!holdKey.current || holdKey.current.seatId !== seat.id) {
-        holdKey.current = {
-          seatId: seat.id,
-          key: getStoredHoldKey(selectedTrip!.id, seat.id),
-        };
-      }
-      return createReservationHold(
-        {
-          tripId: selectedTrip!.id,
-          seatId: seat.id,
-          seatNumber: seat.seatNumber,
-          coachCode: selectedCoach!.code,
-          position: seat.position,
-          priceModifier: seat.priceModifier,
-          passenger: {
-            fullName: user!.fullName,
-            email: user!.email,
-          },
-        },
-        holdKey.current.key
-      );
-    },
-    onSuccess: (holdResponse, seat) => {
-      clearStoredHoldKey(selectedTrip!.id, seat.id);
-      holdKey.current = null;
-      setActiveHold(holdResponse);
-      setPaymentOutcome('SUCCESS');
-      try {
-        window.localStorage.setItem(ACTIVE_HOLD_STORAGE_KEY, holdResponse.reservationId);
-      } catch {
-        // Ignore storage write errors
-      }
-      invalidateInventoryQueries();
-    },
-    onError: (err, seat) => {
-      // Clear idempotency key on definitive 409/404/400 business rejection; preserve on 5xx/network for safe retry
-      const status = (err as { status?: number })?.status ?? 0;
-      if (status >= 400 && status < 500) {
-        clearStoredHoldKey(selectedTrip!.id, seat.id);
-        holdKey.current = null;
-      }
-      setActionError(err instanceof Error ? err.message : 'Could not reserve hold on seat');
-      invalidateInventoryQueries();
-    },
-  });
-
-  // 5. Confirm Booking Mutation (with payment simulator)
-  const confirmMutation = useMutation({
-    mutationFn: () => {
-      setActionError(null);
-      if (!activeHold) throw new Error('No active hold to confirm');
-      return confirmReservation(activeHold.reservationId, {
-        reservationId: activeHold.reservationId,
-        paymentMethod,
-        paymentOutcome,
-      });
-    },
-    onSuccess: (reservation) => {
-      try {
-        window.localStorage.removeItem(ACTIVE_HOLD_STORAGE_KEY);
-      } catch {
-        // Ignore
-      }
-      setConfirmedReservation(reservation);
-      setActiveHold(null);
-      setSelectedSeat(null);
-      invalidateInventoryQueries();
-    },
-    onError: (err) => {
-      const status = (err as { status?: number })?.status ?? 0;
-      if (status === 410 || status === 404 || status === 409) {
-        try {
-          window.localStorage.removeItem(ACTIVE_HOLD_STORAGE_KEY);
-        } catch {
-          // Ignore
-        }
-        setActiveHold(null);
-        setSelectedSeat(null);
-      }
-      setActionError(err instanceof Error ? err.message : 'Confirmation failed');
-      invalidateInventoryQueries();
-    },
-  });
-
-  // Handlers
-  const handleSelectSeat = (seat: Seat) => {
-    if (activeHold) return; // Prevent changing seat while hold is active without releasing
-    if (seat.id !== selectedSeat?.id) holdKey.current = null;
-    if (selectedSeat?.id === seat.id) {
-      setSelectedSeat(null);
-    } else {
-      setSelectedSeat(seat);
-    }
-  };
-
-  const handlePlaceHold = () => {
-    if (!selectedSeat) return;
-    if (!user) {
-      openAuthModal('login');
+  // Auto-select first train & class cleanly when results arrive
+  useEffect(() => {
+    if (trainResults.length === 0) {
+      setSelectedTrain(null);
+      setSelectedClassCode(null);
       return;
     }
-    holdMutation.mutate(selectedSeat);
-  };
+    const stillExists = selectedTrain
+      ? trainResults.find((t) => t.trainRunId === selectedTrain.trainRunId)
+      : null;
+    if (!stillExists) {
+      const first = trainResults[0];
+      setSelectedTrain(first);
+      const preferred =
+        searchParams.travelClass && searchParams.travelClass !== 'ALL'
+          ? first.classes.find((c) => c.classCode === searchParams.travelClass)
+          : first.classes.find((c) => c.classCode === '2A') || first.classes[0];
+      setSelectedClassCode(preferred?.classCode || first.classes[0]?.classCode || null);
+      setSelectedCoachCode(null);
+      setSelectedSeats([]);
+    }
+  }, [trainResults, searchParams.travelClass]);
 
-  const handleCancelHold = async () => {
-    if (activeHold) {
-      try {
-        await cancelReservationHold(activeHold.reservationId);
-      } catch (err) {
-        setActionError(err instanceof Error ? err.message : 'Could not release hold');
-        return;
+  const {
+    data: availability,
+    isLoading: isAvailabilityLoading,
+    refetch: refetchAvailability,
+  } = useQuery({
+    queryKey: queryKeys.runAvailability(
+      selectedTrain?.trainRunId || '',
+      selectedTrain?.fromStationCode || searchParams.from,
+      selectedTrain?.toStationCode || searchParams.to,
+      selectedClassCode || '2A',
+      passengers.length
+    ),
+    queryFn: () =>
+      fetchRunAvailability({
+        trainRunId: selectedTrain!.trainRunId,
+        from: selectedTrain!.fromStationCode,
+        to: selectedTrain!.toStationCode,
+        travelClass: selectedClassCode!,
+        passengers: passengers.length,
+      }),
+    enabled: !!selectedTrain && !!selectedClassCode,
+  });
+
+  useEffect(() => {
+    if (availability?.coaches && availability.coaches.length > 0) {
+      const match = availability.coaches.find((c) => c.coachCode === selectedCoachCode);
+      if (!match) {
+        setSelectedCoachCode(availability.coaches[0].coachCode);
       }
     }
-    try {
-      window.localStorage.removeItem(ACTIVE_HOLD_STORAGE_KEY);
-    } catch {
-      // Ignore
-    }
-    setActiveHold(null);
-    setSelectedSeat(null);
-    invalidateInventoryQueries();
+  }, [availability, selectedCoachCode]);
+
+  const activeCoach =
+    availability?.coaches.find((c) => c.coachCode === selectedCoachCode) ||
+    availability?.coaches[0] ||
+    null;
+
+  const holdMutation = useMutation({
+    mutationFn: () => {
+      if (!selectedTrain || !selectedClassCode) {
+        throw new Error('Select a train and travel class first.');
+      }
+      const scope = `${selectedTrain.trainRunId}_${selectedTrain.fromStationCode}_${selectedTrain.toStationCode}_${selectedClassCode}_${passengers.length}`;
+      idempScopeRef.current = scope;
+      const idempKey = getStoredBookingIdempKey(scope);
+      return createBookingHold(
+        {
+          trainRunId: selectedTrain.trainRunId,
+          fromStationCode: selectedTrain.fromStationCode,
+          toStationCode: selectedTrain.toStationCode,
+          classCode: selectedClassCode,
+          passengers: passengers.map((p) => ({
+            ...p,
+            berthPreference: p.berthPreference === 'NONE' ? undefined : p.berthPreference,
+          })),
+          preferredRunSeatIds:
+            assignmentMode === 'MANUAL' ? selectedSeats.map((s) => s.runSeatId) : undefined,
+        },
+        idempKey
+      );
+    },
+    onSuccess: (bk) => {
+      setActionError(null);
+      setActiveBooking(bk);
+      try {
+        window.localStorage.setItem(ACTIVE_PNR_KEY, bk.pnr);
+      } catch {
+        // ignore
+      }
+      queryClient.invalidateQueries({ queryKey: queryKeys.trainSearch(searchParams) });
+      refetchAvailability();
+    },
+    onError: (err: Error) => {
+      setActionError(err.message);
+      clearStoredBookingIdempKey(idempScopeRef.current);
+      refetchAvailability();
+    },
+  });
+
+  const confirmMutation = useMutation({
+    mutationFn: () => {
+      if (!activeBooking) throw new Error('No active hold found.');
+      return confirmBookingHold(activeBooking.pnr, {
+        paymentMethod,
+        simulatedOutcome: paymentOutcome,
+      });
+    },
+    onSuccess: (confirmed) => {
+      setActionError(null);
+      setConfirmedBooking(confirmed);
+      setActiveBooking(null);
+      setSelectedSeats([]);
+      clearStoredBookingIdempKey(idempScopeRef.current);
+      try {
+        window.localStorage.removeItem(ACTIVE_PNR_KEY);
+      } catch {
+        // ignore
+      }
+      queryClient.invalidateQueries({ queryKey: queryKeys.bookings.all });
+      queryClient.invalidateQueries({ queryKey: queryKeys.trainSearch(searchParams) });
+      refetchAvailability();
+    },
+    onError: (err: Error) => {
+      setActionError(err.message);
+      if (err.message.toLowerCase().includes('expired')) {
+        setActiveBooking(null);
+        try {
+          window.localStorage.removeItem(ACTIVE_PNR_KEY);
+        } catch {
+          // ignore
+        }
+        refetchAvailability();
+      }
+    },
+  });
+
+  const cancelMutation = useMutation({
+    mutationFn: () => {
+      if (!activeBooking) throw new Error('No active hold.');
+      return cancelBooking(activeBooking.pnr);
+    },
+    onSuccess: () => {
+      setActionError(null);
+      setActiveBooking(null);
+      setSelectedSeats([]);
+      clearStoredBookingIdempKey(idempScopeRef.current);
+      try {
+        window.localStorage.removeItem(ACTIVE_PNR_KEY);
+      } catch {
+        // ignore
+      }
+      queryClient.invalidateQueries({ queryKey: queryKeys.bookings.all });
+      queryClient.invalidateQueries({ queryKey: queryKeys.trainSearch(searchParams) });
+      refetchAvailability();
+    },
+    onError: (err: Error) => setActionError(err.message),
+  });
+
+  const handleToggleSeat = (seat: SegmentSeatItem) => {
+    setActionError(null);
+    setSelectedSeats((prev) => {
+      const exists = prev.some((s) => s.runSeatId === seat.runSeatId);
+      if (exists) {
+        return prev.filter((s) => s.runSeatId !== seat.runSeatId);
+      }
+      if (prev.length >= passengers.length) {
+        // Replace oldest selected seat smoothly when clicking a new seat for 1 passenger
+        return [...prev.slice(1), seat];
+      }
+      return [...prev, seat];
+    });
   };
 
-  const handleHoldExpired = () => {
-    try {
-      window.localStorage.removeItem(ACTIVE_HOLD_STORAGE_KEY);
-    } catch {
-      // Ignore
-    }
-    setActiveHold(null);
-    setSelectedSeat(null);
-    setActionError('Your 10-minute hold has expired. Inventory is released automatically or on next claim.');
-    invalidateInventoryQueries();
-  };
-
-  const handleBookAnother = () => {
-    setConfirmedReservation(null);
-    setSelectedSeat(null);
-    setActiveHold(null);
-    invalidateInventoryQueries();
-  };
-
-  // If booking is confirmed, display the confirmation screen
-  if (confirmedReservation) {
+  if (confirmedBooking) {
     return (
-      <div style={{ paddingTop: 'var(--space-6)' }}>
-        <BookingConfirmation
-          reservation={confirmedReservation}
-          onBookAnother={handleBookAnother}
-          onViewReservations={onNavigateToReservations}
-        />
-      </div>
+      <BookingConfirmation
+        booking={confirmedBooking}
+        onStartNewBooking={() => setConfirmedBooking(null)}
+        onViewBookings={() => {
+          setConfirmedBooking(null);
+          onNavigateToReservations?.();
+        }}
+      />
     );
   }
 
   return (
     <div>
-      {/* Page Header */}
       <div style={{ marginBottom: 'var(--space-6)' }}>
-        <h1 style={{ marginBottom: 'var(--space-1)' }}>Customer booking &amp; seat selection</h1>
-        <p style={{ color: 'var(--color-text-secondary)', fontSize: 'var(--text-sm)' }}>
-          Select journey, inspect real-time coach inventory, and acquire a concurrency-safe hold.
+        <h1 style={{ marginBottom: 'var(--space-1)' }}>Route-based railway reservation</h1>
+        <p style={{ fontSize: 'var(--text-sm)', color: 'var(--color-text-secondary)' }}>
+          Search any boarding and destination pair along a train route. Seats are held and allocated strictly for your segment{' '}
+          <span className="font-mono">[from, to)</span>.
         </p>
       </div>
 
-      {/* Trip Search Bar */}
-      <TripSearchForm
-        onSearch={(params) => {
-          if (activeHold || holdMutation.isPending) {
-            setActionError('Release the active hold before searching for another trip.');
-            return;
-          }
-          setSearchParams(params);
-        }}
-        isLoading={isTripsLoading}
-      />
-
-      {/* Action error banner */}
-      {actionError && (
-        <div
-          role="alert"
-          style={{
-            marginBottom: 'var(--space-6)',
-            padding: 'var(--space-4)',
-            borderRadius: 'var(--radius-lg)',
-            backgroundColor: 'var(--color-status-expired-bg)',
-            border: '1px solid var(--color-status-expired-border)',
-            color: 'var(--color-status-expired-text)',
-            fontSize: 'var(--text-sm)',
-            display: 'flex',
-            justifyContent: 'space-between',
-            alignItems: 'center',
+      {stations.length > 0 && (
+        <JourneySearchForm
+          stations={stations}
+          classes={classes}
+          initialParams={searchParams}
+          onSearch={(p) => {
+            setActionError(null);
+            setSelectedSeats([]);
+            setSearchParams(p);
           }}
-        >
-          <span>{actionError}</span>
-          <Button variant="ghost" size="sm" onClick={() => setActionError(null)}>
-            Dismiss
-          </Button>
-        </div>
-      )}
-
-      {/* Trips List View */}
-      {isTripsLoading && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-4)', marginBottom: 'var(--space-8)' }}>
-          <Skeleton height="88px" />
-          <Skeleton height="88px" />
-        </div>
-      )}
-
-      {isTripsError && (
-        <ErrorMessage
-          title="Could not retrieve trips"
-          message={tripsError instanceof Error ? tripsError.message : 'Network error'}
-          onRetry={() => refetchTrips()}
+          isLoading={isSearching}
         />
       )}
 
-      {!isTripsLoading && !isTripsError && trips.length === 0 && (
-        <div
-          className="surface-card"
-          style={{
-            padding: 'var(--space-6)',
-            marginBottom: 'var(--space-6)',
-            textAlign: 'center',
-            color: 'var(--color-text-secondary)',
-          }}
-        >
-          No scheduled departures matched your search criteria. Try date <span className="font-mono">2026-11-10</span> or All Delhi Stations (<span className="font-mono">ALL_DEL</span>).
-        </div>
+      {actionError && (
+        <ErrorMessage
+          title="Reservation request rejected"
+          message={actionError}
+          style={{ marginBottom: 'var(--space-4)' }}
+        />
       )}
 
-      {!isTripsLoading && trips.length > 0 && (
-        <div style={{ marginBottom: 'var(--space-8)' }}>
-          <div
-            style={{
-              fontSize: 'var(--text-xs)',
-              fontWeight: 'var(--weight-semibold)',
-              color: 'var(--color-text-secondary)',
-              textTransform: 'uppercase',
-              letterSpacing: '0.05em',
-              marginBottom: 'var(--space-3)',
-            }}
-          >
-            Available Departures ({trips.length})
+      {isSearchError && (
+        <ErrorMessage
+          title="Failed to search trains"
+          message="Could not reach PostgreSQL schedule endpoints."
+          onRetry={() => refetchSearch()}
+          style={{ marginBottom: 'var(--space-4)' }}
+        />
+      )}
+
+      {/* Search Results */}
+      <div style={{ marginBottom: 'var(--space-6)' }}>
+        <div style={{ fontSize: 'var(--text-xs)', fontWeight: 'var(--weight-semibold)', color: 'var(--color-text-secondary)', marginBottom: 'var(--space-3)' }}>
+          OPERATING TRAINS ({searchParams.from} → {searchParams.to} · {searchParams.date} · {trainResults.length} FOUND)
+        </div>
+        {isSearching ? (
+          <Skeleton width="100%" height="150px" />
+        ) : trainResults.length === 0 ? (
+          <div className="surface-card" style={{ padding: 'var(--space-6)', fontSize: 'var(--text-sm)', color: 'var(--color-text-secondary)' }}>
+            No active train runs operate from <span className="font-mono">{searchParams.from}</span> to{' '}
+            <span className="font-mono">{searchParams.to}</span> on <span className="font-mono">{searchParams.date}</span>.
+            Try seeded route stops like <span className="font-mono">NDLS → RTM</span>, <span className="font-mono">RTM → MMCT</span>, or{' '}
+            <span className="font-mono">KOTA → BRC</span> on <span className="font-mono">2026-11-10</span>.
           </div>
+        ) : (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-4)' }}>
+            {trainResults.map((tr) => (
+              <TrainResultsCard
+                key={tr.trainRunId}
+                train={tr}
+                isSelectedRun={selectedTrain?.trainRunId === tr.trainRunId}
+                selectedClassCode={selectedTrain?.trainRunId === tr.trainRunId ? selectedClassCode : null}
+                onSelectRunAndClass={(chosenTrain, clsCode) => {
+                  setActionError(null);
+                  setSelectedTrain(chosenTrain);
+                  setSelectedClassCode(clsCode);
+                  setSelectedCoachCode(null);
+                  setSelectedSeats([]);
+                }}
+              />
+            ))}
+          </div>
+        )}
+      </div>
 
-          {trips.map((trip) => (
-            <TripCard
-              key={trip.id}
-              trip={trip}
-              isSelected={trip.id === selectedTrip?.id}
-              onSelect={async (t) => {
-                if (activeHold) {
-                  try {
-                    await cancelReservationHold(activeHold.reservationId);
-                    try {
-                      window.localStorage.removeItem(ACTIVE_HOLD_STORAGE_KEY);
-                    } catch {
-                      // Ignore
-                    }
-                  } catch (err) {
-                    setActionError(err instanceof Error ? err.message : 'Could not release hold');
-                    return;
-                  }
-                }
-                setSelectedTrip(t);
-                setSelectedCoach(null);
-                setSelectedSeat(null);
-                setActiveHold(null);
-              }}
-            />
-          ))}
-        </div>
-      )}
-
-      {/* Seat Selection & Summary Grid */}
-      {selectedTrip && (
+      {/* Coach Grid + Passengers + Summary */}
+      {(selectedTrain || activeBooking) && (
         <div
-          className="booking-layout-grid"
           style={{
             display: 'grid',
-            gridTemplateColumns: '1fr 340px',
+            gridTemplateColumns: '1fr 350px',
             gap: 'var(--space-6)',
             alignItems: 'start',
           }}
+          className="booking-layout-grid"
         >
-          {/* Left Column: Coach Layout & Seat Grid */}
-          <div className="surface-card" style={{ padding: 'var(--space-6)' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 'var(--space-4)' }}>
-              <div>
-                <h2 style={{ fontSize: 'var(--text-lg)' }}>Coach seat inventory</h2>
-                <div style={{ fontSize: 'var(--text-xs)', color: 'var(--color-text-secondary)', marginTop: '2px' }}>
-                  {selectedTrip.name} &nbsp;·&nbsp; {selectedTrip.tripNumber}
-                </div>
-              </div>
-
-              {selectedCoach && (
-                <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-3)' }}>
-                  <span className="font-mono" style={{ fontSize: 'var(--text-xs)', color: 'var(--color-text-secondary)' }}>
-                    Coach {selectedCoach.code}
-                  </span>
-                  <Button variant="ghost" size="sm" onClick={() => invalidateInventoryQueries()}>
-                    Refresh seats
-                  </Button>
-                </div>
-              )}
-            </div>
-
-            {/* Coach Tab Bar */}
-            {isCoachesLoading ? (
-              <Skeleton height="36px" style={{ marginBottom: 'var(--space-4)' }} />
-            ) : (
-              <CoachSelector
-                coaches={coaches}
-                selectedCoachId={selectedCoach?.id || ''}
-                onSelectCoach={async (coach) => {
-                  if (activeHold) {
-                    if (!window.confirm('Changing coach will release your active hold. Continue?')) return;
-                    try {
-                      await cancelReservationHold(activeHold.reservationId);
-                      try {
-                        window.localStorage.removeItem(ACTIVE_HOLD_STORAGE_KEY);
-                      } catch {
-                        // Ignore
-                      }
-                    } catch (err) {
-                      setActionError(err instanceof Error ? err.message : 'Could not release hold');
-                      return;
-                    }
-                    setActiveHold(null);
-                  }
-                  setSelectedCoach(coach);
-                  setSelectedSeat(null);
-                }}
-              />
-            )}
-
-            {/* Visual Legend */}
-            <SeatLegend />
-
-            {/* Interactive Seat Grid */}
-            {isSeatsError ? (
-              <ErrorMessage
-                title="Could not load seat map"
-                message="Please check your connection and retry."
-                onRetry={() => refetchSeats()}
-              />
-            ) : selectedCoach ? (
-              <SeatGrid
-                coach={selectedCoach}
-                seats={seats}
-                selectedSeatId={selectedSeat?.id || activeHold?.seatId || null}
-                onSelectSeat={handleSelectSeat}
-                isLoading={isSeatsLoading}
-              />
-            ) : null}
-          </div>
-
-          {/* Right Column: Sticky Booking Summary */}
-          <div>
-            <BookingSummaryPanel
-              trip={selectedTrip}
-              passengerName={user?.fullName || null}
-              coachCode={selectedCoach?.code || 'B2'}
-              coachClass={selectedCoach?.coachClass || selectedTrip.travelClass}
-              selectedSeat={selectedSeat}
-              activeHold={activeHold}
-              isLoading={holdMutation.isPending || confirmMutation.isPending}
-              paymentMethod={paymentMethod}
-              onPaymentMethodChange={setPaymentMethod}
-              paymentOutcome={paymentOutcome}
-              onPaymentOutcomeChange={setPaymentOutcome}
-              onPlaceHold={handlePlaceHold}
-              onConfirmBooking={() => confirmMutation.mutate()}
-              onCancelHold={handleCancelHold}
-              onHoldExpired={handleHoldExpired}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-5)' }}>
+            <PassengerListEditor
+              passengers={passengers}
+              disabled={activeBooking?.bookingStatus === 'HELD'}
+              onChange={(next) => {
+                setPassengers(next);
+                setSelectedSeats((prev) => prev.slice(0, next.length));
+              }}
             />
+
+            {availability && (
+              <div className="surface-card" style={{ padding: 'var(--space-5)' }}>
+                <div
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    flexWrap: 'wrap',
+                    gap: 'var(--space-3)',
+                    marginBottom: 'var(--space-4)',
+                  }}
+                >
+                  <div>
+                    <h3 style={{ fontSize: 'var(--text-lg)' }}>
+                      Segment seat availability ({availability.fromStationCode} → {availability.toStationCode})
+                    </h3>
+                    <p style={{ fontSize: 'var(--text-xs)', color: 'var(--color-text-secondary)' }}>
+                      {availability.trainNumber} · Class {availability.classCode} ·{' '}
+                      <span className="font-mono">{availability.availableSeats} available</span> / {availability.totalSeats} total
+                    </p>
+                  </div>
+
+                  <div style={{ display: 'flex', gap: 'var(--space-2)' }}>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant={assignmentMode === 'MANUAL' ? 'primary' : 'secondary'}
+                      disabled={activeBooking?.bookingStatus === 'HELD'}
+                      onClick={() => setAssignmentMode('MANUAL')}
+                    >
+                      Manual select
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant={assignmentMode === 'AUTO' ? 'primary' : 'secondary'}
+                      disabled={activeBooking?.bookingStatus === 'HELD'}
+                      onClick={() => {
+                        setAssignmentMode('AUTO');
+                        setSelectedSeats([]);
+                      }}
+                    >
+                      Auto-assign
+                    </Button>
+                  </div>
+                </div>
+
+                {/* Coach Tabs */}
+                <div style={{ display: 'flex', gap: 'var(--space-2)', flexWrap: 'wrap', marginBottom: 'var(--space-4)' }}>
+                  {availability.coaches.map((c) => {
+                    const active = activeCoach?.coachCode === c.coachCode;
+                    return (
+                      <button
+                        key={c.coachId}
+                        type="button"
+                        role="tab"
+                        aria-selected={active}
+                        onClick={() => setSelectedCoachCode(c.coachCode)}
+                        style={{
+                          padding: '6px 12px',
+                          borderRadius: 'var(--radius-lg)',
+                          border: active
+                            ? '1.5px solid var(--color-accent-primary)'
+                            : '1px solid var(--color-border-default)',
+                          backgroundColor: active
+                            ? 'var(--color-accent-primary-subtle)'
+                            : 'var(--color-bg-base)',
+                          cursor: 'pointer',
+                          fontSize: 'var(--text-xs)',
+                          fontWeight: 'var(--weight-semibold)',
+                          color: active ? 'var(--color-accent-primary)' : 'var(--color-text-primary)',
+                        }}
+                      >
+                        <span className="font-mono">{c.coachCode}</span> ({c.classCode}) ·{' '}
+                        <span className="font-mono">{c.availableSeats} avail</span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <SeatLegend />
+
+                {activeCoach && assignmentMode === 'MANUAL' && (
+                  <div style={{ marginTop: 'var(--space-4)' }}>
+                    <SegmentSeatGrid
+                      coach={activeCoach}
+                      selectedRunSeatIds={selectedSeats.map((s) => s.runSeatId)}
+                      onToggleSeat={handleToggleSeat}
+                      isLoading={isAvailabilityLoading}
+                    />
+                  </div>
+                )}
+
+                {assignmentMode === 'AUTO' && (
+                  <div
+                    style={{
+                      marginTop: 'var(--space-4)',
+                      padding: 'var(--space-4)',
+                      backgroundColor: 'var(--color-bg-base)',
+                      border: '1px solid var(--color-border-default)',
+                      borderRadius: 'var(--radius-lg)',
+                      fontSize: 'var(--text-sm)',
+                      color: 'var(--color-text-secondary)',
+                    }}
+                  >
+                    Automatic allocation is active: PostgreSQL locks candidate seats on <span className="font-mono">{availability.classCode}</span> and assigns best-matching berths with zero segment overlap.
+                  </div>
+                )}
+              </div>
+            )}
           </div>
+
+          <BookingSummaryPanel
+            selectedTrain={selectedTrain}
+            selectedClassCode={selectedClassCode}
+            fare={activeBooking?.fareBreakdown || availability?.fare || null}
+            passengers={passengers}
+            assignmentMode={assignmentMode}
+            selectedSeats={selectedSeats}
+            activeBooking={activeBooking}
+            isHolding={holdMutation.isPending}
+            isConfirming={confirmMutation.isPending}
+            isCancelling={cancelMutation.isPending}
+            isSignedIn={Boolean(user)}
+            paymentMethod={paymentMethod}
+            onPaymentMethodChange={setPaymentMethod}
+            paymentOutcome={paymentOutcome}
+            onPaymentOutcomeChange={setPaymentOutcome}
+            onPlaceHold={() => holdMutation.mutate()}
+            onConfirmHold={() => confirmMutation.mutate()}
+            onReleaseHold={() => cancelMutation.mutate()}
+            onHoldExpire={() => {
+              setActiveBooking(null);
+              refetchAvailability();
+            }}
+            onPromptSignIn={() => openAuthModal('login')}
+          />
         </div>
       )}
     </div>

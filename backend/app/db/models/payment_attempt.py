@@ -15,6 +15,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.db.base import Base
 
 if TYPE_CHECKING:
+    from app.db.models.booking import Booking
     from app.db.models.reservation import Reservation
 
 
@@ -31,11 +32,17 @@ class PaymentAttempt(Base):
         primary_key=True,
         default=uuid.uuid4,
     )
-    reservation_id: Mapped[uuid.UUID] = mapped_column(
+    reservation_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("reservations.id", ondelete="RESTRICT"),
         index=True,
-        nullable=False,
+        nullable=True,
+    )
+    booking_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("bookings.booking_id", ondelete="RESTRICT"),
+        index=True,
+        nullable=True,
     )
     amount: Mapped[Decimal] = mapped_column(
         Numeric(10, 2),
@@ -72,14 +79,21 @@ class PaymentAttempt(Base):
     )
 
     # Relationships
-    reservation: Mapped["Reservation"] = relationship(
+    reservation: Mapped["Reservation | None"] = relationship(
         "Reservation", back_populates="payment_attempts"
+    )
+    booking: Mapped["Booking | None"] = relationship(
+        "Booking", back_populates="payment_attempts"
     )
 
     __table_args__ = (
         CheckConstraint(
             "status IN ('SUCCEEDED', 'FAILED', 'REJECTED_EXPIRED')",
             name="ck_payment_attempt_status",
+        ),
+        CheckConstraint(
+            "reservation_id IS NOT NULL OR booking_id IS NOT NULL",
+            name="ck_payment_attempt_parent",
         ),
     )
 

@@ -9,6 +9,8 @@ ENV/
 
 # Database files
 .pgdata/
+backups/
+*.dump
 *.log
 *.sqlite
 *.db

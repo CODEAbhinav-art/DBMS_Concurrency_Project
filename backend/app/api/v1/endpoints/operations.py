@@ -6,6 +6,8 @@ from app.db.models.user import User
 from app.db.session import get_db
 from app.schemas.operations import (
     OperationsOverviewResponse,
+    RunSeatMaintenanceRequest,
+    RunSeatMaintenanceResponse,
     SeatMaintenanceUpdateRequest,
     SeatMaintenanceUpdateResponse,
     WorkerRunResponse,
@@ -78,4 +80,19 @@ def toggle_seat_maintenance(
         trip_id=trip_id,
         seat_id=seat_id,
         target_status=payload.status,
+    )
+
+
+@router.patch("/operations/run-seats/{run_seat_id}/status", response_model=RunSeatMaintenanceResponse)
+def toggle_run_seat_maintenance(
+    run_seat_id: str,
+    payload: RunSeatMaintenanceRequest,
+    current_user: User = Depends(require_operator),
+    db: Session = Depends(get_db),
+) -> RunSeatMaintenanceResponse:
+    """Enable or disable a route-run seat when no active segment allocations occupy it."""
+    return operations_service.update_run_seat_maintenance(
+        session=db,
+        run_seat_id=run_seat_id,
+        is_enabled=payload.isEnabled,
     )

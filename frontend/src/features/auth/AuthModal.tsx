@@ -20,12 +20,12 @@ const SEEDED_ACCOUNTS = [
     buttonText: 'Fill Customer (Priya)',
   },
   {
-    id: 'operator',
-    title: 'Station Ops',
-    roleLabel: 'Operator',
-    email: 'operator@seatlock.dev',
-    pass: 'Operator@123',
-    buttonText: 'Fill Operator',
+    id: 'admin',
+    title: 'Railway Admin',
+    roleLabel: 'Admin',
+    email: 'admin@seatlock.dev',
+    pass: 'Admin@123',
+    buttonText: 'Fill Admin',
   },
 ] as const;
 
@@ -454,7 +454,7 @@ export const AuthModal: React.FC = () => {
                       <span
                         style={{
                           fontSize: '11px',
-                          color: acct.id === 'operator' ? 'var(--color-accent-primary)' : 'var(--color-text-secondary)',
+                          color: acct.id === 'admin' ? 'var(--color-accent-primary)' : 'var(--color-text-secondary)',
                           fontWeight: 'var(--weight-medium)',
                         }}
                       >

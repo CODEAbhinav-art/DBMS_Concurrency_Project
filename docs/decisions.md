@@ -1,34 +1,33 @@
-# SeatLock Explicit Engineering Decisions (PRD Appendix C)
+# SeatLock Explicit Engineering Decisions
 
-This document records the explicit policy and engineering decisions required by PRD Appendix C.
+This document records the authoritative architecture and policy decisions for the route-based railway reservation system.
 
-1. **Authoritative Inventory Representation:**  
-   `trip_seats.status` (`AVAILABLE`, `HELD`, `BOOKED`, `DISABLED`) is the authoritative fast inventory lock target, kept strictly synchronized within the **same ACID transaction** as `reservations.status` (`HELD`, `CONFIRMED`, `EXPIRED`, `CANCELLED`). Enforced by composite FK `fk_reservations_trip_seat_inventory`, partial unique index `uq_active_trip_seat`, and verified via `backend/scripts/verify_invariants.py`.
+1. **Segment-Level Occupancy via Half-Open Intervals (`[from_stop_sequence, to_stop_sequence)`):**
+   Occupancy is never tracked as a single global `AVAILABLE / BOOKED` boolean on `run_seats`. Instead, active occupancy is stored per passenger leg in `seat_allocations` using half-open intervals `[from, to)` so adjacent segments sharing a boundary station (e.g., `[1, 3)` NDLS→RTM and `[3, 6)` RTM→MMCT) coexist on the same physical seat without conflict.
 
-2. **Idempotency-Key Uniqueness Scope:**  
-   Scoped per `(user_id, idempotency_key)` via unique constraint `uq_user_idempotency_key` on `idempotency_records`, combined with a transaction-scoped advisory lock `pg_advisory_xact_lock(hashtextextended(user_id:key, 0))`. Identical payload returns the cached response (`201`); different payload under the same key returns HTTP `422 Unprocessable Content`.
+2. **Dual-Layer Concurrency Protection (`SELECT FOR UPDATE` + `btree_gist` Exclusion):**
+   Application transactions acquire `SELECT ... FOR UPDATE` on candidate `run_seats` rows sorted deterministically by `run_seat_id ASC` (eliminating multi-seat deadlocks), while PostgreSQL enforces `excl_seat_allocation_no_overlap EXCLUDE USING gist (run_seat_id WITH =, int4range(from_stop_sequence, to_stop_sequence, '[)') WITH &&) WHERE (status IN ('HELD', 'CONFIRMED'))` directly inside the database storage engine.
 
-3. **Hold Duration:**  
-   Fixed **10 minutes** (`timedelta(minutes=10)`) computed using PostgreSQL `clock_timestamp()`.
+3. **All-or-Nothing Multi-Passenger PNR Allocation:**
+   A booking with `N` passengers (`1..6`) either atomically locks and allocates `N` non-overlapping seats under one PNR or rolls back cleanly (`409 INSUFFICIENT_SEGMENT_SEATS`) with zero partial seat assignments.
 
-4. **Payment Failure Behaviour:**  
-   Simulated payment failure records a `FAILED` row in `payment_attempts` and a `PAYMENT_FAILED` `outbox_events` entry, returns HTTP `402 Payment Required`, and **leaves the reservation `HELD`** so the customer can retry payment while the hold window remains valid.
+4. **Lazy Expiration Before Overlap Checks:**
+   Because PostgreSQL's partial exclusion constraint continues guarding `status = 'HELD'` rows even after `expires_at` passes until transitioned to `EXPIRED`, `create_booking` lazily expires any overlapping overdue holds *inside the locked transaction* prior to overlap evaluation, complemented every 5s by `app.workers.expiry_worker` (`FOR UPDATE SKIP LOCKED`).
 
-5. **Cancellation Policy:**  
-   `HELD` reservations can be explicitly released via `DELETE /api/v1/reservations/{id}` or `POST /api/v1/reservations/{id}/cancel` (`CANCELLED` + `AVAILABLE`). **`CONFIRMED` reservations cannot be cancelled** through the hold-release API (returns HTTP `400 Bad Request`, `CONFIRMED_RESERVATION_CANNOT_BE_RELEASED`), preserving committed ticketing finality in the initial release.
+5. **Backend-Authoritative Distance & Class Pricing (`fare_rules`):**
+   Journey distance is computed strictly on the server from `train_run_stops.distance_from_origin` and priced using `Decimal` arithmetic (`ROUND_HALF_UP`) against `fare_rules`, with an immutable itemized snapshot persisted on `bookings`.
 
-6. **Late Payment Behaviour:**  
-   If `POST /api/v1/reservations/{id}/confirm` arrives after `hold_expiration_timestamp < clock_timestamp()`, confirmation **never resurrects** the hold. It atomically transitions `reservations.status` to `EXPIRED`, resets `trip_seats.status` to `AVAILABLE`, records `PaymentAttempt(status='REJECTED_EXPIRED')`, commits, and returns **HTTP `410 Gone`** (`HOLD_EXPIRED`).
+6. **Asia/Kolkata Boarding Date Filtering:**
+   Train search evaluates `DATE(from_stop.departure_at AT TIME ZONE 'Asia/Kolkata') = requested_date`, ensuring overnight departures (e.g., Train `12951` leaving `NDLS` on Nov 10 and boarding `RTM` at `01:05 IST` on Nov 11) match the passenger's real boarding calendar date.
 
-7. **Default Isolation Level:**  
-   PostgreSQL **`READ COMMITTED`** for production/default execution, paired with explicit `SELECT ... FOR UPDATE` row locks. (`SERIALIZABLE` was implemented separately in `benchmarks/strategies.py` for comparative evaluation.)
+7. **Hold Duration, Payment Simulation, and Late Payment Protection:**
+   Fixed **10-minute** holds (`clock_timestamp() + 10m`). Failed simulated payments return HTTP `402` and preserve the hold; expired holds hit on confirm record `REJECTED_EXPIRED`, transition to `EXPIRED`, commit, and return HTTP `410` without ever resurrecting an expired hold.
 
-8. **Locking Strategy & Deadlock Prevention:**  
-   Pessimistic row locking (`SELECT ... FOR UPDATE`) in canonical order: **`trip_seats` row first, then `reservations` row**, backed by `uq_active_trip_seat` partial unique index. Background workers use `FOR UPDATE SKIP LOCKED` to avoid blocking foreground checkouts.
+8. **Cancellation Policy:**
+   Entire-PNR cancellation (`POST /api/v1/bookings/{pnr}/cancel` or `DELETE /api/v1/bookings/{pnr}`) is supported for both `HELD` and `CONFIRMED` bookings prior to departure, atomically marking all `seat_allocations` as `CANCELLED` (releasing segments immediately) while preserving full PNR, passenger, and payment audit trails.
 
-9. **Bounded Retry Policy:**  
-   Used in the `SERIALIZABLE` benchmark strategy: up to **5 retries** with exponential backoff (`0.004s * 2^attempt`, capped at `0.08s`) plus random jitter (`1–8ms`) exclusively on `SQLSTATE 40001` (`SerializationFailure`) / `40P01`. On the client side, the frontend reuses the same `Idempotency-Key` in `sessionStorage` across transient network/5xx retries.
+9. **Additive Migration & Legacy Preservation:**
+   Migration `4e21f5e477fd` extends `coaches`, `seats`, `payment_attempts`, and `idempotency_records` additively without dropping legacy `trips`, `trip_seats`, or `reservations`. Migration `941cd4f2f500` extends `ck_user_role` to `'CUSTOMER'`, `'OPERATOR'`, and `'ADMIN'`.
 
-10. **Outbox Semantics & Deferred Functionality:**  
-    - Outbox delivery (`app/workers/outbox_worker.py`) provides **at-least-once** local structured-log dispatch with `retry_count` tracking (`max_retries=5`) and nested savepoints.
-    - **Deferred (Out of Academic Scope):** JWT/OAuth user authentication, real payment gateway integration, PDF ticket generation, Kafka/Redis infrastructure, and full Operations / Concurrency Lab frontend dashboards.
+10. **Focused Passenger & Admin Areas:**
+    To keep SeatLock focused as a railway reservation simulation, the standalone generic `Operations` and `Concurrency Lab` tabs/endpoints were removed from user-facing navigation. Dated `run_seats` maintenance and full railway entity management live cleanly under the `ADMIN`-gated `/admin/*` endpoints and UI, while concurrency invariants remain enforced internally and verified via automated tests and offline benchmarks.

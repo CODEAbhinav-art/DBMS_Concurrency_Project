@@ -1,308 +1,289 @@
 import React from 'react';
-import type { Trip, Seat, ReservationHoldResponse } from '../../types';
-import { formatCurrency, formatSeatBerth } from '../../lib/formatters';
-import { calculatePricing } from '../../lib/pricing';
+import type {
+  BookingDetail,
+  FareBreakdown,
+  PassengerDraft,
+  SegmentSeatItem,
+  TrainSearchResultItem,
+} from '../../types/railway';
 import { Button } from '../../components/ui/Button';
 import { HoldCountdown } from './HoldCountdown';
+import { formatCurrency } from '../../lib/formatters';
 
 interface BookingSummaryPanelProps {
-  trip: Trip;
-  passengerName?: string | null;
-  coachCode: string;
-  coachClass?: string;
-  selectedSeat: Seat | null;
-  activeHold: ReservationHoldResponse | null;
-  isLoading?: boolean;
-  paymentMethod?: string;
-  onPaymentMethodChange?: (method: string) => void;
-  paymentOutcome?: 'SUCCESS' | 'FAILURE';
-  onPaymentOutcomeChange?: (outcome: 'SUCCESS' | 'FAILURE') => void;
+  selectedTrain: TrainSearchResultItem | null;
+  selectedClassCode: string | null;
+  fare: FareBreakdown | null;
+  passengers: PassengerDraft[];
+  assignmentMode: 'AUTO' | 'MANUAL';
+  selectedSeats: SegmentSeatItem[];
+  activeBooking: BookingDetail | null;
+  isHolding: boolean;
+  isConfirming: boolean;
+  isCancelling: boolean;
+  isSignedIn: boolean;
+  paymentMethod: string;
+  onPaymentMethodChange: (method: string) => void;
+  paymentOutcome: 'SUCCESS' | 'FAILURE';
+  onPaymentOutcomeChange: (outcome: 'SUCCESS' | 'FAILURE') => void;
   onPlaceHold: () => void;
-  onConfirmBooking: () => void;
-  onCancelHold: () => void;
-  onHoldExpired: () => void;
+  onConfirmHold: () => void;
+  onReleaseHold: () => void;
+  onHoldExpire: () => void;
+  onPromptSignIn: () => void;
 }
 
 export const BookingSummaryPanel: React.FC<BookingSummaryPanelProps> = ({
-  trip,
-  passengerName,
-  coachCode,
-  coachClass,
-  selectedSeat,
-  activeHold,
-  isLoading,
-  paymentMethod = 'SIMULATED_CARD',
+  selectedTrain,
+  selectedClassCode,
+  fare,
+  passengers,
+  assignmentMode,
+  selectedSeats,
+  activeBooking,
+  isHolding,
+  isConfirming,
+  isCancelling,
+  isSignedIn,
+  paymentMethod,
   onPaymentMethodChange,
-  paymentOutcome = 'SUCCESS',
+  paymentOutcome,
   onPaymentOutcomeChange,
   onPlaceHold,
-  onConfirmBooking,
-  onCancelHold,
-  onHoldExpired,
+  onConfirmHold,
+  onReleaseHold,
+  onHoldExpire,
+  onPromptSignIn,
 }) => {
-  // Single source of truth pricing calculation: use active hold or selected seat
-  const effectiveModifier = selectedSeat
-    ? selectedSeat.priceModifier
-    : activeHold
-      ? Math.max(0, activeHold.totalFare - trip.baseFare - 150)
-      : 0;
-  const pricing = calculatePricing(trip.baseFare, effectiveModifier);
-
-  const effectiveSeatNumber = selectedSeat?.seatNumber || activeHold?.seatNumber || null;
-  const berth = effectiveSeatNumber ? formatSeatBerth(effectiveSeatNumber) : null;
+  const isHeld = activeBooking?.bookingStatus === 'HELD';
+  const passengersValid = passengers.every((p) => p.fullName.trim().length >= 2 && p.age >= 1);
+  const manualSeatsReady =
+    assignmentMode === 'AUTO' || selectedSeats.length === passengers.length;
 
   return (
     <div
       className="surface-card"
       style={{
+        padding: 'var(--space-5)',
         position: 'sticky',
         top: 'calc(56px + var(--space-6))',
         display: 'flex',
         flexDirection: 'column',
+        gap: 'var(--space-4)',
       }}
     >
-      {/* Header */}
-      <div
-        style={{
-          padding: 'var(--space-4) var(--space-5)',
-          borderBottom: '1px solid var(--color-border-default)',
-        }}
-      >
-        <h3 style={{ fontSize: 'var(--text-base)', fontWeight: 'var(--weight-semibold)', color: 'var(--color-text-primary)' }}>
-          Booking summary
-        </h3>
+      <div style={{ borderBottom: '1px solid var(--color-border-muted)', paddingBottom: 'var(--space-3)' }}>
+        <h3 style={{ fontSize: 'var(--text-lg)' }}>Fare & booking summary</h3>
       </div>
 
-      {/* Active hold countdown if present */}
-      {activeHold && (
-        <div style={{ padding: '0 var(--space-5)' }}>
-          <HoldCountdown
-            expiresAt={activeHold.holdExpiresAt}
-            seatNumber={activeHold.seatNumber}
-            onExpire={onHoldExpired}
-          />
-        </div>
+      {isHeld && activeBooking?.holdExpiresAt && (
+        <HoldCountdown
+          expiresAt={activeBooking.holdExpiresAt}
+          seatNumber={activeBooking.passengers.map((p) => `${p.coachCode}-${p.seatNumber}`).join(', ')}
+          onExpire={onHoldExpire}
+        />
       )}
 
-      {/* Journey overview */}
-      <div
-        style={{
-          padding: 'var(--space-4) var(--space-5)',
-          borderBottom: '1px solid var(--color-border-default)',
-          display: 'flex',
-          flexDirection: 'column',
-          gap: 'var(--space-2)',
-          fontSize: 'var(--text-sm)',
-        }}
-      >
-        <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-          <span style={{ color: 'var(--color-text-secondary)' }}>Route</span>
-          <span style={{ fontWeight: 'var(--weight-medium)', color: 'var(--color-text-primary)' }}>
-            {trip.origin.city} ({trip.origin.code}) → {trip.destination.city} ({trip.destination.code})
-          </span>
-        </div>
-
+      {/* Journey Summary */}
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-2)', fontSize: 'var(--text-sm)' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between' }}>
           <span style={{ color: 'var(--color-text-secondary)' }}>Train</span>
-          <span className="font-mono" style={{ color: 'var(--color-text-primary)', fontSize: '0.8125rem' }}>
-            {trip.tripNumber} ({trip.name})
+          <span className="font-mono" style={{ fontWeight: 'var(--weight-medium)' }}>
+            {selectedTrain ? `${selectedTrain.trainNumber} · ${selectedTrain.trainName}` : '—'}
           </span>
         </div>
 
         <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-          <span style={{ color: 'var(--color-text-secondary)' }}>Passenger</span>
-          <span style={{ fontWeight: 'var(--weight-medium)', color: passengerName || activeHold ? 'var(--color-text-primary)' : 'var(--color-text-disabled)' }}>
-            {activeHold ? activeHold.passenger.fullName : passengerName || 'Not signed in'}
-          </span>
-        </div>
-      </div>
-
-      {/* Seat Allocation Details */}
-      <div
-        style={{
-          padding: 'var(--space-4) var(--space-5)',
-          borderBottom: '1px solid var(--color-border-default)',
-          display: 'flex',
-          flexDirection: 'column',
-          gap: 'var(--space-2)',
-          fontSize: 'var(--text-sm)',
-        }}
-      >
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-          <span style={{ color: 'var(--color-text-secondary)' }}>Coach</span>
-          <span className="font-mono" style={{ fontWeight: 'var(--weight-semibold)', color: 'var(--color-text-primary)' }}>
-            {activeHold ? activeHold.coachCode : coachCode} ({coachClass || trip.travelClass})
+          <span style={{ color: 'var(--color-text-secondary)' }}>Segment</span>
+          <span className="font-mono" style={{ fontWeight: 'var(--weight-semibold)' }}>
+            {selectedTrain
+              ? `${selectedTrain.fromStationCode} → ${selectedTrain.toStationCode} (${selectedTrain.distanceKm} km)`
+              : '—'}
           </span>
         </div>
 
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-          <span style={{ color: 'var(--color-text-secondary)' }}>Seat selection</span>
-          {effectiveSeatNumber ? (
-            <span
-              className="font-mono"
-              style={{
-                fontSize: 'var(--text-xs)',
-                fontWeight: 'var(--weight-semibold)',
-                backgroundColor: 'var(--color-accent-primary-subtle)',
-                color: 'var(--color-accent-primary)',
-                border: '1px solid rgba(53, 106, 230, 0.25)',
-                padding: '2px var(--space-2)',
-                borderRadius: 'var(--radius-md)',
-              }}
-            >
-              {effectiveSeatNumber} — {berth}
-            </span>
-          ) : (
-            <span style={{ color: 'var(--color-text-disabled)', fontStyle: 'italic', fontSize: 'var(--text-xs)' }}>
-              None selected
-            </span>
-          )}
-        </div>
-      </div>
-
-      {/* Fare Breakdown */}
-      <div
-        style={{
-          padding: 'var(--space-4) var(--space-5)',
-          borderBottom: '1px solid var(--color-border-default)',
-          display: 'flex',
-          flexDirection: 'column',
-          gap: 'var(--space-2)',
-          fontSize: 'var(--text-sm)',
-        }}
-      >
         <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-          <span style={{ color: 'var(--color-text-secondary)' }}>Base journey fare</span>
-          <span style={{ color: 'var(--color-text-primary)' }}>
-            {effectiveSeatNumber ? formatCurrency(pricing.baseFare, trip.currency) : '—'}
+          <span style={{ color: 'var(--color-text-secondary)' }}>Class & passengers</span>
+          <span className="font-mono">
+            {selectedClassCode || '—'} · {passengers.length} pax
           </span>
         </div>
 
-        {effectiveSeatNumber && pricing.berthModifier > 0 && (
+        {activeBooking && (
           <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-            <span style={{ color: 'var(--color-text-secondary)' }}>Berth preference ({berth})</span>
-            <span style={{ color: 'var(--color-text-primary)' }}>
-              +{formatCurrency(pricing.berthModifier, trip.currency)}
+            <span style={{ color: 'var(--color-text-secondary)' }}>PNR</span>
+            <span className="font-mono" style={{ fontWeight: 'var(--weight-semibold)', color: 'var(--color-accent-primary)' }}>
+              {activeBooking.pnr}
             </span>
           </div>
         )}
-
-        <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-          <span style={{ color: 'var(--color-text-secondary)' }}>Reservation fee</span>
-          <span style={{ color: 'var(--color-text-primary)' }}>
-            {effectiveSeatNumber ? formatCurrency(pricing.reservationFee, trip.currency) : '—'}
-          </span>
-        </div>
-
-        <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-          <span style={{ color: 'var(--color-text-secondary)' }}>Service charge</span>
-          <span style={{ color: 'var(--color-text-primary)' }}>
-            {effectiveSeatNumber ? formatCurrency(pricing.serviceFee, trip.currency) : '—'}
-          </span>
-        </div>
-
-        {/* Total */}
-        <div
-          style={{
-            display: 'flex',
-            justifyContent: 'space-between',
-            alignItems: 'center',
-            paddingTop: 'var(--space-3)',
-            marginTop: 'var(--space-2)',
-            borderTop: '1px solid var(--color-border-default)',
-          }}
-        >
-          <span style={{ fontWeight: 'var(--weight-semibold)', color: 'var(--color-text-primary)' }}>
-            Total amount
-          </span>
-          <span
-            style={{
-              fontSize: 'var(--text-xl)',
-              fontWeight: 'var(--weight-bold)',
-              color: 'var(--color-text-primary)',
-              letterSpacing: '-0.02em',
-            }}
-          >
-            {effectiveSeatNumber ? formatCurrency(pricing.totalFare, trip.currency) : '₹ 0'}
-          </span>
-        </div>
       </div>
 
-      {/* Action Buttons */}
-      <div style={{ padding: 'var(--space-5)', display: 'flex', flexDirection: 'column', gap: 'var(--space-3)' }}>
-        {!activeHold ? (
+      {/* Seat Assignments Preview */}
+      <div
+        style={{
+          padding: 'var(--space-3)',
+          backgroundColor: 'var(--color-bg-base)',
+          borderRadius: 'var(--radius-lg)',
+          border: '1px solid var(--color-border-default)',
+          fontSize: 'var(--text-xs)',
+        }}
+      >
+        <div style={{ fontWeight: 'var(--weight-semibold)', color: 'var(--color-text-secondary)', marginBottom: '6px' }}>
+          {isHeld ? 'Held Seat Allocations' : assignmentMode === 'AUTO' ? 'Allocation Mode: Automatic Best Fit' : `Selected Seats (${selectedSeats.length}/${passengers.length})`}
+        </div>
+        {isHeld && activeBooking ? (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+            {activeBooking.passengers.map((p) => (
+              <div key={p.passengerId} style={{ display: 'flex', justifyContent: 'space-between' }}>
+                <span>{p.passengerName}</span>
+                <span className="font-mono" style={{ fontWeight: 'var(--weight-semibold)' }}>
+                  {p.coachCode}-{p.seatNumber} ({p.berthType})
+                </span>
+              </div>
+            ))}
+          </div>
+        ) : assignmentMode === 'MANUAL' ? (
+          selectedSeats.length > 0 ? (
+            <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+              {selectedSeats.map((s) => (
+                <span
+                  key={s.runSeatId}
+                  className="font-mono"
+                  style={{
+                    padding: '2px 8px',
+                    backgroundColor: 'var(--color-accent-primary-subtle)',
+                    color: 'var(--color-accent-primary)',
+                    borderRadius: 'var(--radius-md)',
+                    fontWeight: 'var(--weight-semibold)',
+                  }}
+                >
+                  {s.coachCode}-{s.seatNumber} ({s.berthType})
+                </span>
+              ))}
+            </div>
+          ) : (
+            <span style={{ color: 'var(--color-text-secondary)' }}>
+              Click {passengers.length} green seat(s) on the coach layout.
+            </span>
+          )
+        ) : (
+          <span style={{ color: 'var(--color-text-secondary)' }}>
+            Backend assigns optimal seats matching passenger berth preferences atomically.
+          </span>
+        )}
+      </div>
+
+      {/* Fare Breakdown */}
+      {fare && (
+        <div
+          style={{
+            borderTop: '1px solid var(--color-border-muted)',
+            paddingTop: 'var(--space-3)',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '6px',
+            fontSize: 'var(--text-xs)',
+          }}
+        >
+          <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+            <span style={{ color: 'var(--color-text-secondary)' }}>Base fare ({fare.classCode})</span>
+            <span className="font-mono">{formatCurrency(fare.baseFare)}</span>
+          </div>
+          <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+            <span style={{ color: 'var(--color-text-secondary)' }}>
+              Distance ({fare.distanceKm} km × ₹{Number(fare.farePerKm).toFixed(2)})
+            </span>
+            <span className="font-mono">{formatCurrency(fare.distanceCharge)}</span>
+          </div>
+          <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+            <span style={{ color: 'var(--color-text-secondary)' }}>Reservation + Service charge</span>
+            <span className="font-mono">{formatCurrency(Number(fare.reservationCharge) + Number(fare.serviceCharge))}</span>
+          </div>
+          <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+            <span style={{ color: 'var(--color-text-secondary)' }}>Per passenger × {fare.passengerCount}</span>
+            <span className="font-mono">{formatCurrency(fare.perPassengerFare)} × {fare.passengerCount}</span>
+          </div>
+          <div
+            style={{
+              borderTop: '1px solid var(--color-border-default)',
+              paddingTop: 'var(--space-2)',
+              marginTop: 'var(--space-1)',
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'baseline',
+            }}
+          >
+            <span style={{ fontWeight: 'var(--weight-semibold)', fontSize: 'var(--text-sm)' }}>Total payable</span>
+            <span className="font-mono" style={{ fontSize: 'var(--text-xl)', fontWeight: 'var(--weight-bold)' }}>
+              {formatCurrency(fare.totalAmount)}
+            </span>
+          </div>
+        </div>
+      )}
+
+      {/* Actions */}
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-2)' }}>
+        {!isSignedIn ? (
+          <Button type="button" variant="primary" size="lg" onClick={onPromptSignIn} style={{ width: '100%' }}>
+            Sign in to hold seats
+          </Button>
+        ) : !isHeld ? (
           <Button
+            type="button"
             variant="primary"
-            disabled={!selectedSeat}
-            isLoading={isLoading}
+            size="lg"
+            isLoading={isHolding}
+            disabled={!selectedTrain || !selectedClassCode || !passengersValid || !manualSeatsReady}
             onClick={onPlaceHold}
             style={{ width: '100%' }}
           >
-            {!selectedSeat
-              ? 'Select a seat to continue'
-              : !passengerName
-                ? `Sign in to hold ${selectedSeat.seatNumber} (${formatCurrency(pricing.totalFare, trip.currency)}) →`
-                : `Place 10m hold on ${selectedSeat.seatNumber} (${formatCurrency(pricing.totalFare, trip.currency)}) →`}
+            Place 10m hold
           </Button>
         ) : (
           <>
-            <div
-              style={{
-                display: 'flex',
-                flexDirection: 'column',
-                gap: 'var(--space-2)',
-                padding: 'var(--space-3)',
-                backgroundColor: 'var(--color-bg-subtle)',
-                border: '1px solid var(--color-border-default)',
-                borderRadius: 'var(--radius-md)',
-              }}
-            >
-              <label
-                htmlFor="payment-method-select"
-                style={{ fontSize: 'var(--text-xs)', fontWeight: 'var(--weight-medium)', color: 'var(--color-text-secondary)' }}
-              >
-                Payment simulator method &amp; outcome
-              </label>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 'var(--space-2)' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 'var(--space-2)' }}>
+              <div>
+                <label htmlFor="booking-payment-method">Method</label>
                 <select
-                  id="payment-method-select"
+                  id="booking-payment-method"
                   value={paymentMethod}
-                  onChange={(e) => onPaymentMethodChange?.(e.target.value)}
-                  style={{ fontSize: 'var(--text-xs)' }}
+                  onChange={(e) => onPaymentMethodChange(e.target.value)}
                 >
-                  <option value="SIMULATED_CARD">Card (Test)</option>
-                  <option value="SIMULATED_UPI">UPI (Test)</option>
+                  <option value="UPI">UPI</option>
+                  <option value="SIMULATED_CARD">Card</option>
                 </select>
+              </div>
+              <div>
+                <label htmlFor="booking-payment-outcome">Simulated result</label>
                 <select
-                  id="payment-outcome-select"
-                  aria-label="Simulated payment outcome"
+                  id="booking-payment-outcome"
                   value={paymentOutcome}
-                  onChange={(e) => onPaymentOutcomeChange?.(e.target.value as 'SUCCESS' | 'FAILURE')}
-                  style={{ fontSize: 'var(--text-xs)' }}
+                  onChange={(e) => onPaymentOutcomeChange(e.target.value as 'SUCCESS' | 'FAILURE')}
                 >
-                  <option value="SUCCESS">Succeed</option>
-                  <option value="FAILURE">Fail (HTTP 402)</option>
+                  <option value="SUCCESS">Approve (SUCCESS)</option>
+                  <option value="FAILURE">Decline (FAILURE)</option>
                 </select>
               </div>
             </div>
 
             <Button
-              variant="primary"
-              isLoading={isLoading}
-              onClick={onConfirmBooking}
-              style={{
-                width: '100%',
-                backgroundColor: paymentOutcome === 'FAILURE' ? 'var(--color-status-held-fg)' : 'var(--color-accent-secondary)',
-              }}
+              type="button"
+              variant={paymentOutcome === 'FAILURE' ? 'danger' : 'secondary'}
+              size="lg"
+              isLoading={isConfirming}
+              onClick={onConfirmHold}
+              style={{ width: '100%' }}
             >
-              {paymentOutcome === 'FAILURE'
-                ? `Simulate failed payment (${formatCurrency(pricing.totalFare, trip.currency)})`
-                : `Confirm & pay ${formatCurrency(pricing.totalFare, trip.currency)} →`}
+              {paymentOutcome === 'FAILURE' ? 'Simulate failed payment' : 'Confirm & pay'}
             </Button>
+
             <Button
-              variant="danger"
-              size="sm"
-              onClick={onCancelHold}
+              type="button"
+              variant="ghost"
+              size="md"
+              isLoading={isCancelling}
+              onClick={onReleaseHold}
               style={{ width: '100%' }}
             >
               Release hold

@@ -1,19 +1,18 @@
 """
-Reproducible Comparative Concurrency Benchmark Runner for SeatLock.
+Reproducible Comparative Concurrency Benchmark Runner for SeatLock (Segment-Allocation Schema).
 
-Compares three PostgreSQL concurrency strategies against identical datasets and
+Compares three PostgreSQL concurrency strategies against identical route-segment datasets and
 workloads using real PostgreSQL 17 connections in `seatlock_test`:
-1. Read Committed + SELECT ... FOR UPDATE
-2. Read Committed + Conditional Atomic UPDATE
-3. Serializable Isolation + Bounded Retry Policy (backoff + jitter)
+1. Read Committed + SELECT ... FOR UPDATE (RunSeat row locks)
+2. Read Committed + Optimistic Check + GiST Exclusion Constraint (`excl_seat_allocation_no_overlap`)
+3. Serializable Isolation + Bounded Retry Policy (backoff + jitter on SQLSTATE 40001)
 
-Verifies database invariants (zero duplicate active reservations, zero inventory
-inconsistencies) after every single trial and writes CSV + JSON results.
+Verifies segment-level invariants (zero overlapping active seat_allocations, zero booking/allocation
+status mismatches) after every single trial and writes CSV + JSON results.
 """
 import concurrent.futures
 import csv
-from datetime import date, datetime, timezone
-from decimal import Decimal
+from datetime import date, datetime, timedelta, timezone
 import json
 import os
 import platform
@@ -26,17 +25,19 @@ import uuid
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "backend")))
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine, select, text
 from sqlalchemy.orm import sessionmaker
 
 from app.core.config import settings
 from app.db.base import Base
 from app.db.models.coach import Coach
+from app.db.models.coach_class import CoachClass
 from app.db.models.seat import Seat
-from app.db.models.trip import Trip
-from app.db.models.trip_seat import TripSeat
+from app.db.models.station import Station
+from app.db.models.train import Train, TrainRoute
+from app.db.models.train_run import RunSeat, TrainRun, TrainRunStop
 from benchmarks.scenarios.definitions import SCENARIOS, ScenarioSpec, build_workload
-from benchmarks.strategies import AttemptOutcome, StrategyName, execute_claim
+from benchmarks.strategies import AttemptOutcome, StrategyName, execute_segment_claim
 
 STRATEGIES: list[StrategyName] = ["select_for_update", "conditional_update", "serializable"]
 TRIALS_PER_CASE = 3
@@ -49,133 +50,184 @@ def percentile(sorted_values: list[float], pct: float) -> float:
     return round(sorted_values[idx], 3)
 
 
-def seed_benchmark_trip(session_factory: sessionmaker, seat_count: int) -> tuple[uuid.UUID, list[uuid.UUID], Decimal, Decimal]:
-    """Create a fresh isolated benchmark trip with `seat_count` AVAILABLE seats."""
-    trip_id = uuid.uuid4()
-    base_fare = Decimal("1100.00")
-    surcharge = Decimal("50.00")
-    seat_ids: list[uuid.UUID] = []
+def seed_benchmark_run(session_factory: sessionmaker, seat_count: int) -> dict:
+    """Create a fresh isolated benchmark TrainRun with 6 stops and `seat_count` RunSeats."""
+    train_id = uuid.uuid4()
+    route_id = uuid.uuid4()
+    run_id = uuid.uuid4()
+    run_seat_ids: list[uuid.UUID] = []
+    coach_ids: list[uuid.UUID] = []
 
     with session_factory() as s:
-        trip = Trip(
-            id=trip_id,
-            train_number=f"BM-{trip_id.hex[:4]}",
-            train_name="Benchmark Express",
-            origin_station_code="NDLS",
-            destination_station_code="MMCT",
-            departure_timestamp=datetime(2026, 11, 10, 16, 55, tzinfo=timezone.utc),
-            arrival_timestamp=datetime(2026, 11, 11, 8, 35, tzinfo=timezone.utc),
-            travel_date=date(2026, 11, 10),
-            base_fare=base_fare,
-            currency="INR",
+        cc = s.execute(select(CoachClass).where(CoachClass.class_code == "2A")).scalar_one_or_none()
+        if not cc:
+            cc = CoachClass(class_code="2A", class_name="AC 2 Tier", sort_order=2)
+            s.add(cc)
+            s.flush()
+        class_id = cc.class_id
+
+        stations = s.execute(select(Station).limit(6)).scalars().all()
+        if len(stations) < 6:
+            for k in range(6 - len(stations)):
+                st = Station(
+                    station_code=f"BM{k}{train_id.hex[:3]}".upper(),
+                    station_name=f"Benchmark Stn {k}",
+                    city="BenchCity",
+                    state="BenchState",
+                )
+                s.add(st)
+                s.flush()
+                stations.append(st)
+
+        s.add(
+            Train(
+                train_id=train_id,
+                train_number=f"BM-{train_id.hex[:5].upper()}",
+                train_name="Benchmark Route Express",
+                train_type="BENCH",
+            )
         )
-        s.add(trip)
+        s.flush()
+        s.add(
+            TrainRoute(
+                route_id=route_id,
+                train_id=train_id,
+                route_code=f"BM-R-{train_id.hex[:5]}",
+                effective_from=date(2026, 1, 1),
+            )
+        )
+        s.flush()
+        s.add(TrainRun(train_run_id=run_id, route_id=route_id, service_date=date(2032, 6, 1), status="SCHEDULED"))
         s.flush()
 
-        # Split into 3 coaches of 48/48/24 = 120 seats
-        coach_specs = [
-            ("B1", "2A", 48, 8, 6),
-            ("B2", "2A", 48, 8, 6),
-            ("B3", "2A", 24, 4, 6),
-        ]
-        cols = ["A", "B", "C", "D", "E", "F"]
-        for c_code, t_class, cap, rows, cpr in coach_specs:
-            if len(seat_ids) >= seat_count:
-                break
-            coach = Coach(
-                id=uuid.uuid4(),
-                trip_id=trip_id,
-                coach_code=c_code,
-                travel_class=t_class,
-                capacity=cap,
-                rows=rows,
-                columns_per_row=cpr,
-                layout_pattern="2-aisle-2-side-2",
+        base_dt = datetime(2032, 6, 1, 6, 0, tzinfo=timezone.utc)
+        for seq in range(1, 7):
+            s.add(
+                TrainRunStop(
+                    train_run_id=run_id,
+                    station_id=stations[seq - 1].station_id,
+                    stop_sequence=seq,
+                    arrival_at=base_dt + timedelta(hours=seq * 2) if seq > 1 else None,
+                    departure_at=base_dt + timedelta(hours=seq * 2, minutes=10) if seq < 6 else None,
+                    distance_from_origin=(seq - 1) * 250,
+                )
             )
-            s.add(coach)
+
+        coach_specs = [("B1", 48, 8), ("B2", 48, 8), ("B3", 24, 4)]
+        cols = ["A", "B", "C", "D", "E", "F"]
+        for pos, (c_code, cap, rows) in enumerate(coach_specs, start=1):
+            if len(run_seat_ids) >= seat_count:
+                break
+            cid = uuid.uuid4()
+            coach_ids.append(cid)
+            s.add(
+                Coach(
+                    id=cid,
+                    trip_id=None,
+                    train_id=train_id,
+                    class_id=class_id,
+                    coach_position=pos,
+                    coach_code=c_code,
+                    travel_class="2A",
+                    capacity=cap,
+                    rows=rows,
+                    columns_per_row=6,
+                    layout_pattern="2-aisle-2-side-2",
+                )
+            )
             s.flush()
             for r in range(1, rows + 1):
                 for col in cols:
-                    if len(seat_ids) >= seat_count:
+                    if len(run_seat_ids) >= seat_count:
                         break
                     sid = uuid.uuid4()
-                    seat_ids.append(sid)
+                    rsid = uuid.uuid4()
+                    run_seat_ids.append(rsid)
                     s.add(
                         Seat(
                             id=sid,
-                            coach_id=coach.id,
-                            seat_number=f"{r}{col}",
+                            coach_id=cid,
+                            seat_number=str((r - 1) * 6 + cols.index(col) + 1),
                             row_number=r,
                             column_code=col,
                             berth_classification="SIDE_LOWER" if col == "E" else "WINDOW" if col in ("A", "D") else "AISLE",
+                            berth_type="LOWER" if col in ("A", "C") else "UPPER",
+                            position="WINDOW" if col in ("A", "D") else "AISLE",
                         )
                     )
-                    s.add(
-                        TripSeat(
-                            id=uuid.uuid4(),
-                            trip_id=trip_id,
-                            seat_id=sid,
-                            status="AVAILABLE",
-                            fare_surcharge=surcharge,
-                        )
-                    )
+                    s.flush()
+                    s.add(RunSeat(run_seat_id=rsid, train_run_id=run_id, seat_id=sid, is_enabled=True))
         s.commit()
 
-    return trip_id, seat_ids, base_fare, surcharge
+    return {
+        "train_id": train_id,
+        "route_id": route_id,
+        "run_id": run_id,
+        "class_id": class_id,
+        "coach_ids": coach_ids,
+        "run_seat_ids": run_seat_ids,
+    }
 
 
-def verify_and_cleanup_trip(session_factory: sessionmaker, trip_id: uuid.UUID) -> tuple[int, int]:
-    """Verify PostgreSQL invariants for this trip and remove benchmark fixture rows."""
+def verify_and_cleanup_run(session_factory: sessionmaker, meta: dict) -> tuple[int, int]:
+    """Verify PostgreSQL segment-overlap & status invariants and clean up benchmark rows."""
+    run_id = meta["run_id"]
     with session_factory() as s:
-        dup_active = s.execute(
+        overlapping_allocs = s.execute(
             text(
                 """
-                SELECT COUNT(*) FROM (
-                    SELECT trip_id, seat_id
-                    FROM reservations
-                    WHERE trip_id = :t AND status IN ('HELD', 'CONFIRMED')
-                    GROUP BY trip_id, seat_id
-                    HAVING COUNT(*) > 1
-                ) d
+                SELECT COUNT(*)
+                FROM seat_allocations a
+                JOIN seat_allocations b
+                  ON a.run_seat_id = b.run_seat_id
+                 AND a.allocation_id < b.allocation_id
+                 AND a.status IN ('HELD', 'CONFIRMED')
+                 AND b.status IN ('HELD', 'CONFIRMED')
+                 AND a.from_stop_sequence < b.to_stop_sequence
+                 AND b.from_stop_sequence < a.to_stop_sequence
+                WHERE a.train_run_id = :r
                 """
             ),
-            {"t": trip_id},
+            {"r": run_id},
         ).scalar_one()
 
         inconsistencies = s.execute(
             text(
                 """
                 SELECT COUNT(*)
-                FROM trip_seats ts
-                FULL OUTER JOIN reservations r
-                  ON ts.trip_id = r.trip_id AND ts.seat_id = r.seat_id AND r.status IN ('HELD', 'CONFIRMED')
-                WHERE (ts.trip_id = :t OR r.trip_id = :t)
+                FROM seat_allocations sa
+                JOIN bookings b ON b.booking_id = sa.booking_id
+                WHERE b.train_run_id = :r
                   AND (
-                    (r.id IS NOT NULL AND ts.status = 'AVAILABLE')
-                    OR (ts.status IN ('HELD', 'BOOKED') AND r.id IS NULL)
+                    sa.status <> b.booking_status
+                    OR sa.from_stop_sequence <> b.from_stop_sequence
+                    OR sa.to_stop_sequence <> b.to_stop_sequence
                   )
                 """
             ),
-            {"t": trip_id},
+            {"r": run_id},
         ).scalar_one()
 
-        # Clean up child rows safely
         s.execute(
-            text("DELETE FROM outbox_events WHERE aggregate_id IN (SELECT reservation_reference FROM reservations WHERE trip_id = :t)"),
-            {"t": trip_id},
+            text("DELETE FROM outbox_events WHERE aggregate_id IN (SELECT pnr FROM bookings WHERE train_run_id = :r)"),
+            {"r": run_id},
         )
         s.execute(
-            text("DELETE FROM idempotency_records WHERE reservation_id IN (SELECT id FROM reservations WHERE trip_id = :t)"),
-            {"t": trip_id},
+            text("DELETE FROM idempotency_records WHERE booking_id IN (SELECT booking_id FROM bookings WHERE train_run_id = :r)"),
+            {"r": run_id},
         )
-        s.execute(text("DELETE FROM reservations WHERE trip_id = :t"), {"t": trip_id})
-        s.execute(text("DELETE FROM trip_seats WHERE trip_id = :t"), {"t": trip_id})
-        s.execute(text("DELETE FROM seats WHERE coach_id IN (SELECT id FROM coaches WHERE trip_id = :t)"), {"t": trip_id})
-        s.execute(text("DELETE FROM coaches WHERE trip_id = :t"), {"t": trip_id})
-        s.execute(text("DELETE FROM trips WHERE id = :t"), {"t": trip_id})
+        s.execute(text("DELETE FROM seat_allocations WHERE train_run_id = :r"), {"r": run_id})
+        s.execute(text("DELETE FROM bookings WHERE train_run_id = :r"), {"r": run_id})
+        s.execute(text("DELETE FROM run_seats WHERE train_run_id = :r"), {"r": run_id})
+        s.execute(text("DELETE FROM train_run_stops WHERE train_run_id = :r"), {"r": run_id})
+        s.execute(text("DELETE FROM train_runs WHERE train_run_id = :r"), {"r": run_id})
+        s.execute(text("DELETE FROM seats WHERE coach_id IN (SELECT id FROM coaches WHERE train_id = :t)"), {"t": meta["train_id"]})
+        s.execute(text("DELETE FROM coaches WHERE train_id = :t"), {"t": meta["train_id"]})
+        s.execute(text("DELETE FROM train_routes WHERE route_id = :rt"), {"rt": meta["route_id"]})
+        s.execute(text("DELETE FROM trains WHERE train_id = :t"), {"t": meta["train_id"]})
         s.commit()
 
-    return int(dup_active), int(inconsistencies)
+    return int(overlapping_allocs), int(inconsistencies)
 
 
 def run_single_trial(
@@ -185,7 +237,7 @@ def run_single_trial(
     rc_factory: sessionmaker,
     ser_factory: sessionmaker,
 ) -> dict:
-    trip_id, seat_ids, base_fare, surcharge = seed_benchmark_trip(rc_factory, spec.seat_pool_size)
+    meta = seed_benchmark_run(rc_factory, spec.seat_pool_size)
     workload = build_workload(spec, seed=100 + trial_num)
     barrier = threading.Barrier(min(spec.concurrency, len(workload)))
 
@@ -195,14 +247,15 @@ def run_single_trial(
                 barrier.wait(timeout=10)
             except threading.BrokenBarrierError:
                 pass
-        return execute_claim(
+        return execute_segment_claim(
             strategy=strategy,
             rc_session_factory=rc_factory,
             serializable_session_factory=ser_factory,
-            trip_id=trip_id,
-            seat_id=seat_ids[req_spec.seat_index],
-            base_fare=base_fare,
-            surcharge=surcharge,
+            train_run_id=meta["run_id"],
+            run_seat_id=meta["run_seat_ids"][req_spec.seat_index],
+            class_id=meta["class_id"],
+            from_seq=req_spec.from_seq,
+            to_seq=req_spec.to_seq,
             user_email=req_spec.user_email,
             user_name=req_spec.user_name,
             idempotency_key=req_spec.idempotency_key,
@@ -216,7 +269,7 @@ def run_single_trial(
             outcomes.append(fut.result())
     wall_elapsed_s = time.perf_counter() - wall_start
 
-    dup_active, inconsistencies = verify_and_cleanup_trip(rc_factory, trip_id)
+    dup_active, inconsistencies = verify_and_cleanup_run(rc_factory, meta)
 
     latencies = sorted(o.latency_ms for o in outcomes)
     success_count = sum(1 for o in outcomes if o.outcome == "SUCCESS")
@@ -268,6 +321,8 @@ def main() -> int:
         pool_pre_ping=True,
         isolation_level="SERIALIZABLE",
     )
+    with rc_engine.begin() as conn:
+        conn.execute(text("CREATE EXTENSION IF NOT EXISTS btree_gist"))
     Base.metadata.create_all(bind=rc_engine)
 
     rc_factory = sessionmaker(autocommit=False, autoflush=False, bind=rc_engine, expire_on_commit=False)
@@ -276,9 +331,8 @@ def main() -> int:
     with rc_factory() as s:
         pg_version = s.execute(text("SELECT version()")).scalar_one()
 
-    # Warmup pass across all 3 strategies
-    print("Warming up PostgreSQL connection pools and strategies...")
-    warmup_spec = ScenarioSpec("warmup", "Warmup", 20, 10, 5, 5)
+    print("Warming up PostgreSQL connection pools and segment-allocation strategies...")
+    warmup_spec = ScenarioSpec("warmup", "Warmup", 20, 10, 5, 5, ((1, 3), (3, 6)))
     for strat in STRATEGIES:
         run_single_trial(strat, warmup_spec, 0, rc_factory, ser_factory)
 
@@ -288,7 +342,7 @@ def main() -> int:
             for trial in range(1, TRIALS_PER_CASE + 1):
                 print(f"Running strategy={strat} scenario={spec.name} trial={trial}/{TRIALS_PER_CASE}...")
                 row = run_single_trial(strat, spec, trial, rc_factory, ser_factory)
-                assert row["duplicate_active_reservations"] == 0, f"Invariant failure: {row}"
+                assert row["duplicate_active_reservations"] == 0, f"Overlap violation: {row}"
                 assert row["inventory_inconsistencies"] == 0, f"Inventory mismatch: {row}"
                 raw_rows.append(row)
 
@@ -302,7 +356,6 @@ def main() -> int:
         writer.writeheader()
         writer.writerows(raw_rows)
 
-    # Aggregate mean metrics across trials per (scenario, strategy)
     summary_rows: list[dict] = []
     for spec in SCENARIOS:
         for strat in STRATEGIES:
@@ -319,8 +372,6 @@ def main() -> int:
                     "mean_p50_ms": round(statistics.mean(r["p50_ms"] for r in grp), 2),
                     "mean_p95_ms": round(statistics.mean(r["p95_ms"] for r in grp), 2),
                     "mean_p99_ms": round(statistics.mean(r["p99_ms"] for r in grp), 2),
-                    "mean_success_count": round(statistics.mean(r["success_count"] for r in grp), 2),
-                    "mean_unique_reservations": round(statistics.mean(r["unique_reservations_created"] for r in grp), 2),
                     "mean_conflict_rate_pct": round(statistics.mean(r["conflict_rate_pct"] for r in grp), 2),
                     "mean_retry_rate_pct": round(statistics.mean(r["retry_rate_pct"] for r in grp), 2),
                     "mean_error_rate_pct": round(statistics.mean(r["error_rate_pct"] for r in grp), 2),
@@ -335,25 +386,32 @@ def main() -> int:
         writer.writeheader()
         writer.writerows(summary_rows)
 
-    metadata = {
-        "generated_at": datetime.now(timezone.utc).isoformat(),
-        "os": platform.platform(),
-        "python_version": platform.python_version(),
-        "postgresql_version": pg_version,
-        "cpu_count": os.cpu_count(),
-        "pool_size": 30,
-        "max_overflow": 35,
-        "dataset_seats_per_trial": 120,
-        "trials_per_case": TRIALS_PER_CASE,
-        "max_serializable_retries": 5,
-        "database_target": "seatlock_test",
-    }
-
     summary_json_path = os.path.join(results_dir, "summary.json")
     with open(summary_json_path, "w", encoding="utf-8") as f:
-        json.dump({"environment": metadata, "summary": summary_rows, "raw_trials": raw_rows}, f, indent=2)
+        json.dump(
+            {
+                "environment": {
+                    "generated_at": datetime.now(timezone.utc).isoformat(),
+                    "postgresql_version": pg_version.split(",")[0],
+                    "database_target": "seatlock_test",
+                    "python_version": platform.python_version(),
+                    "os": f"{platform.system()} {platform.release()}",
+                    "cpu_count": os.cpu_count() or 1,
+                    "pool_size": 30,
+                    "max_overflow": 35,
+                    "dataset_seats_per_trial": 120,
+                    "trials_per_case": TRIALS_PER_CASE,
+                    "max_serializable_retries": 5,
+                    "workload_model": "segment_level_half_open_intervals",
+                    "strategies": STRATEGIES,
+                },
+                "summary": summary_rows,
+            },
+            f,
+            indent=2,
+        )
 
-    print(f"Benchmark completed! Saved:\n- {raw_csv_path}\n- {summary_csv_path}\n- {summary_json_path}")
+    print(f"Benchmark complete! Wrote {len(raw_rows)} trials to {raw_csv_path} and {summary_json_path}")
     return 0
 
 

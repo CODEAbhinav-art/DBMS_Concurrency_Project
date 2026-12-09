@@ -13,6 +13,7 @@ from sqlalchemy import select, text
 from sqlalchemy.orm import sessionmaker
 
 from app.db.session import SessionLocal
+from app.db.models.booking import Booking, SeatAllocation
 from app.db.models.trip_seat import TripSeat
 from app.db.models.reservation import Reservation
 from app.db.models.outbox import OutboxEvent
@@ -111,6 +112,9 @@ def expire_batch(session_factory: sessionmaker = SessionLocal, limit: int = 50) 
             )
             expired += 1
 
+        # Also process overdue route-based PNR bookings & segment seat allocations
+        expired += _expire_booking_holds_in_session(session, now=now, limit=limit)
+
         session.commit()
         return expired
     except Exception:
@@ -118,6 +122,66 @@ def expire_batch(session_factory: sessionmaker = SessionLocal, limit: int = 50) 
         raise
     finally:
         session.close()
+
+
+def _expire_booking_holds_in_session(session, *, now, limit: int = 50) -> int:
+    overdue_bookings = (
+        session.execute(
+            select(Booking)
+            .where(
+                Booking.booking_status == "HELD",
+                Booking.hold_expires_at.is_not(None),
+                Booking.hold_expires_at <= now,
+            )
+            .order_by(Booking.hold_expires_at.asc(), Booking.booking_id.asc())
+            .limit(limit)
+            .with_for_update(skip_locked=True)
+        )
+        .scalars()
+        .all()
+    )
+
+    count = 0
+    for booking in overdue_bookings:
+        if booking.booking_status != "HELD" or (
+            booking.hold_expires_at is not None and booking.hold_expires_at > now
+        ):
+            continue
+
+        allocs = (
+            session.execute(
+                select(SeatAllocation)
+                .where(
+                    SeatAllocation.booking_id == booking.booking_id,
+                    SeatAllocation.status == "HELD",
+                )
+                .order_by(SeatAllocation.allocation_id.asc())
+                .with_for_update()
+            )
+            .scalars()
+            .all()
+        )
+        for alloc in allocs:
+            alloc.status = "EXPIRED"
+            alloc.updated_at = now
+
+        booking.booking_status = "EXPIRED"
+        booking.updated_at = now
+        session.add(
+            OutboxEvent(
+                event_type="BOOKING_EXPIRED",
+                aggregate_id=booking.pnr,
+                payload={
+                    "pnr": booking.pnr,
+                    "bookingId": str(booking.booking_id),
+                    "expiredAt": now.isoformat(),
+                },
+                processing_status="PENDING",
+                created_at=now,
+            )
+        )
+        count += 1
+    return count
 
 
 def run_loop(poll_interval_seconds: int = 5, batch_size: int = 50) -> None:
